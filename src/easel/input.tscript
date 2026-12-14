@@ -1,0 +1,135 @@
+#*
+ * easel.input: the state of the keyboard and the mouse, for polling in `Scene.onUpdate`.
+ *
+ * ```
+ * from easel.input import Keyboard, Mouse;
+ *
+ * if Keyboard.isDown("ArrowLeft") then player.move(-5, 0);
+ * if Mouse.isDown(Mouse.LEFT) then print(Mouse.position());
+ * ```
+ *#
+
+
+#* The state of the keyboard: `Keyboard.isDown("a")`. *#
+class Keyboard {
+
+    private:
+    static var keys = {};
+
+    constructor() {}
+
+    public:
+    #* Whether the key is held down now, e.g. "a", "Enter", "Backspace", "ArrowLeft". *#
+    static function isDown(key) {
+        if not keys.has(key) then return false;
+        return keys[key];
+    }
+
+    #* Whether the key was pressed and is up again (false if it was not pressed since the scene started). *#
+    static function wasReleased(key) {
+        if not keys.has(key) then return false;
+        return not keys[key];
+    }
+
+    #* Forgets all keys (used by easel itself). *#
+    static function flush() {
+        keys = {};
+    }
+
+    #* The handler of canvas.keydown (used by easel itself). *#
+    static function internalKeyDown(event) {
+        keys[event.key] = true;
+    }
+
+    #* The handler of canvas.keyup (used by easel itself). *#
+    static function internalKeyUp(event) {
+        keys[event.key] = false;
+    }
+}
+
+
+#* The state of the mouse: `Mouse.isDown()`, `Mouse.position()`. *#
+class Mouse {
+
+    public:
+    #* the left mouse button *#
+    static var LEFT = "left";
+    #* the right mouse button *#
+    static var RIGHT = "right";
+
+    private:
+    static var buttons = {};
+    static var pos = null;
+    static var moved = false;
+    static var movedCalls = 10;
+    static var left = true;
+
+    constructor() {}
+
+    public:
+    #* Whether the button (`Mouse.LEFT` or `Mouse.RIGHT`) is held down now. *#
+    static function isDown(button="left") {
+        if not buttons.has(button) then return false;
+        return buttons[button];
+    }
+
+    #* The position [x, y] of the mouse on the canvas; [-10, -10] before it moved. *#
+    static function position() {
+        if pos == null then return [-10, -10];
+        return pos;
+    }
+
+    #* The x coordinate of the mouse (see `position`). *#
+    static function x() {
+        return Mouse.position()[0];
+    }
+
+    #* The y coordinate of the mouse (see `position`). *#
+    static function y() {
+        return Mouse.position()[1];
+    }
+
+    #* Whether the mouse moved recently (within the last 10 calls). *#
+    static function isMoving() {
+        movedCalls -= 1;
+        var m = moved;
+        if movedCalls <= 0 then {
+            moved = false;
+            movedCalls = 10;
+        }
+        return m;
+    }
+
+    #* Whether the mouse left the canvas since the last call. *#
+    static function hasLeft() {
+        var m = left;
+        left = false;
+        return m;
+    }
+
+    #* Forgets the buttons that are held down (used by easel itself). *#
+    static function flush() {
+        buttons = {};
+    }
+
+    #* The handler of canvas.mousedown (used by easel itself). *#
+    static function internalMouseDown(event) {
+        buttons[event.button] = true;
+    }
+
+    #* The handler of canvas.mouseup (used by easel itself). *#
+    static function internalMouseUp(event) {
+        buttons[event.button] = false;
+    }
+
+    #* The handler of canvas.mousemove (used by easel itself). *#
+    static function internalMouseMove(event) {
+        moved = true;
+        pos = [event.x, event.y];
+    }
+
+    #* The handler of canvas.mouseout (used by easel itself). *#
+    static function internalMouseOut(event) {
+        left = true;
+    }
+}

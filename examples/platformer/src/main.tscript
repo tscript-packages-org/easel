@@ -1,8 +1,10 @@
 
-from easel import Activity, Intent, EventManager, Keyboard, Cursor, Circle, Rectangle, Text, Polygon, ImageView, EditText, SharedMemory;
+from easel import Scene, EventLoop, Store, run, push;
+from easel.shapes import Circle, Rectangle, Text, Polygon, Image, TextInput;
+from easel.input import Keyboard, Mouse;
 
 
-class Game : Activity{
+class Game : Scene{
 
     private:
     var player;
@@ -21,10 +23,10 @@ class Game : Activity{
 
 
     public: function onCreate(){
-        SharedMemory.store("stats_jumps", 0);
-        SharedMemory.store("stats_deaths", 0);
-        SharedMemory.store("stats_level", 0);
-        SharedMemory.store("username_entered", false);
+        Store.store("stats_jumps", 0);
+        Store.store("stats_deaths", 0);
+        Store.store("stats_level", 0);
+        Store.store("username_entered", false);
 
         player = Circle(50, getSize()[1]/2, 10);
         pauseBtn = Rectangle(getWidth()-120, 20, 100, 50);
@@ -33,23 +35,22 @@ class Game : Activity{
         nextLevel();
     }
 
-    public: function onLogic(){
+    public: function onUpdate(){
 
-        if pauseBtn.intersectsCursor() and Cursor.clicked() then{
-            var intent = Intent(Pause);
-            intent.start();
+        if pauseBtn.isHovered() and Mouse.isDown() then{
+            push(Pause);
         }
 
-        if SharedMemory.load("respawn") == true then{
+        if Store.load("respawn") == true then{
             respawn();
-            SharedMemory.store("respawn", false);
+            Store.store("respawn", false);
             return;
         }
 
-        if SharedMemory.load("quit") == true then{
+        if Store.load("quit") == true then{
             setBackground(1, 1, 1);
             clear();
-            finish();
+            close();
         }
 
         # check instrsections
@@ -57,27 +58,27 @@ class Game : Activity{
         var intersectsFloor = false;
         var floor = null;
         for var i in 0:obstacles.size() do{
-            if obstacles[i].intersectsPoint([player.getPositionX(), player.getPositionY()+10]) then{
+            if obstacles[i].contains([player.getX(), player.getY()+10]) then{
                 intersectsFloor = true;
                 floor = obstacles[i];
             }
-            if obstacles[i].intersectsPoint([player.getPositionX(), player.getPositionY()-10]) then{
+            if obstacles[i].contains([player.getX(), player.getY()-10]) then{
                 player.move(0, -force[1]);
                 force[1] = 0.0;
             }
-            if obstacles[i].intersectsPoint([player.getPositionX()+10, player.getPositionY()]) then{
+            if obstacles[i].contains([player.getX()+10, player.getY()]) then{
                 player.move(-force[0], 0);
                 force[0] = 0;
             }
-            if obstacles[i].intersectsPoint([player.getPositionX()-10, player.getPositionY()]) then{
+            if obstacles[i].contains([player.getX()-10, player.getY()]) then{
                 player.move(-force[0], 0);
                 force[0] = 0;
             }
         }
 
         for var i in 0:spikes.size() do{
-            if spikes[i].intersects(player) then{
-                SharedMemory.store("stats_deaths", SharedMemory.load("stats_deaths") + 1);
+            if spikes[i].collides(player) then{
+                Store.store("stats_deaths", Store.load("stats_deaths") + 1);
                 respawn();
                 return;
             }
@@ -85,20 +86,20 @@ class Game : Activity{
 
         var intersectsJumpPad = false;
         for var i in 0:jumpPads.size() do{
-            if player.intersects(jumpPads[i]) then{
+            if player.collides(jumpPads[i]) then{
                 intersectsJumpPad = true;
                 break;
             }
         }
 
 
-        if Keyboard.keyPressed("d") then if force[0] < 10 then force[0] += 3;
+        if Keyboard.isDown("d") then if force[0] < 10 then force[0] += 3;
 
-        if Keyboard.keyPressed("a") then if force[0] > -10 then force[0] -= 3;
+        if Keyboard.isDown("a") then if force[0] > -10 then force[0] -= 3;
 
         # can not run out of map on left side
-        if player.getPositionX() <= 10 then {
-            player.moveToX(10);
+        if player.getX() <= 10 then {
+            player.setX(10);
             force[0] = 0.01;
         }
 
@@ -106,9 +107,9 @@ class Game : Activity{
         # handle movement
         if intersectsFloor then{
             force[1] = 0.0;
-            player.moveToY(floor.getPositionY()-10);
-            if Keyboard.keyPressed("w") then{
-                SharedMemory.store("stats_jumps", SharedMemory.load("stats_jumps") + 1);
+            player.setY(floor.getY()-10);
+            if Keyboard.isDown("w") then{
+                Store.store("stats_jumps", Store.load("stats_jumps") + 1);
                 force[1] -= 20;
             }
             if intersectsJumpPad and force[1] == 0.0 then{
@@ -128,18 +129,18 @@ class Game : Activity{
 
 
         # handle death by falling out of map
-        if player.getPositionY() > getSize()[1] then{
-            SharedMemory.store("stats_deaths", SharedMemory.load("stats_deaths") + 1);
+        if player.getY() > getSize()[1] then{
+            Store.store("stats_deaths", Store.load("stats_deaths") + 1);
             respawn();
             return;
         }
 
-        if player.getPositionX()+10 > getSize()[0] and not gameComplete then{
+        if player.getX()+10 > getSize()[0] and not gameComplete then{
             nextLevel();
             return;
         }
-        else if player.getPositionX() > getSize()[0] and gameComplete then{
-            player.moveToX(getWidth()-10);
+        else if player.getX() > getSize()[0] and gameComplete then{
+            player.setX(getWidth()-10);
             force[0] = -0.01;
         }
 
@@ -159,20 +160,20 @@ class Game : Activity{
             setBackground(1, 1, 1);
             var txt = Text(getSize()[1]/2-100, getSize()[1]/2, "Maximize Screen first!", 1, 0, 0);
             txt.setFont("Comic Sans");
-            finish();
+            close();
         }
     }
 
 
     private: function respawn(){
-        player.moveTo(50, getSize()[1]/2);
+        player.setPosition(50, getSize()[1]/2);
         force[1] = 0.0;
     }
 
     private: function nextLevel(){
         level += 1;
 
-        SharedMemory.store("stats_level", level);
+        Store.store("stats_level", level);
 
         for var i in 0:obstacles.size() do
             remove(obstacles[i]);
@@ -238,7 +239,7 @@ class Game : Activity{
             levelDisplay.setHidden(true);
         }
 
-        player.moveToX(12);
+        player.setX(12);
     }
 
     # returns a spike with bpttom left corner als alignment-point (x, y)
@@ -252,7 +253,7 @@ class Game : Activity{
 }
 
 
-class Pause : Activity{
+class Pause : Scene{
 
     private:
 
@@ -283,33 +284,32 @@ class Pause : Activity{
         statsTxt = Text(getWidth()/2-100+80, getHeight()/3*2+200+15+Y_POSITION_ADD, "stats", 1, 1, 1);
     }
 
-    public: function onLogic(){
+    public: function onUpdate(){
 
-        if resume.intersectsCursor() and Cursor.clicked() then finish();
+        if resume.isHovered() and Mouse.isDown() then close();
 
-        if respawn.intersectsCursor() and Cursor.clicked() then {
-            SharedMemory.store("respawn", true);
-            finish();
+        if respawn.isHovered() and Mouse.isDown() then {
+            Store.store("respawn", true);
+            close();
         }
 
-        if quit.intersectsCursor() and Cursor.clicked() then {
-            SharedMemory.store("quit", true);
-            finish();
+        if quit.isHovered() and Mouse.isDown() then {
+            Store.store("quit", true);
+            close();
         }
 
-        if stats.intersectsCursor() and Cursor.clicked() then {
-            var intent = Intent(Stats);
-            intent.start();
+        if stats.isHovered() and Mouse.isDown() then {
+            push(Stats);
         }
 
-        if not getSize()[0] > 1000 or not getSize()[1] > 400 then finish();
+        if not getSize()[0] > 1000 or not getSize()[1] > 400 then close();
 
     }
 
 }
 
 
-class Stats : Activity{
+class Stats : Scene{
 
     private:
     var back, backTxt;
@@ -341,77 +341,75 @@ class Stats : Activity{
         pwdBtn = Rectangle(50+500, 50, 200, 50);
         pwdTxt = Text(50+70+500, 50+15, "hide/show", 1, 1, 1);
 
-        easteregg = ImageView(getWidth()/2-100+70, getHeight()/2+15+Y_POSITION_ADD+90, jpg_data);
+        easteregg = Image(getWidth()/2-100+70, getHeight()/2+15+Y_POSITION_ADD+90, jpg_data);
         usernameBtn = Rectangle(getWidth()/2-100+15, getHeight()/2+15+Y_POSITION_ADD+165+100, 200, 50);
         usernameBtnTxt = Text(getWidth()/2-100+70+25, getHeight()/2+15+Y_POSITION_ADD+180+100, "save", 1, 1, 1);
 
-        userLabel = EditText(getWidth()/2-100+60, getHeight()/2+15+Y_POSITION_ADD+180,
-                SharedMemory.load("username", "1234512345"), null, null);
-        userLabel.setInputType(EditText.PASSWORD);
+        userLabel = TextInput(getWidth()/2-100+60, getHeight()/2+15+Y_POSITION_ADD+180,
+                Store.load("username", "1234512345"), null, null);
+        userLabel.setMasked(true);
 
-        if SharedMemory.load("username", "enter Username") == "enter Username"  and not SharedMemory.load("username_entered") then{
+        if Store.load("username", "enter Username") == "enter Username"  and not Store.load("username_entered") then{
             userLabel.setColor(0.784, 0.784, 0.784);
         }
 
-        stats_jumps = Text(getWidth()/2-100+70, getHeight()/2+15+Y_POSITION_ADD,     "jumps:    " + SharedMemory.load("stats_jumps"));
-        stats_deaths = Text(getWidth()/2-100+70, getHeight()/2+15+Y_POSITION_ADD+30, "deaths:   " + SharedMemory.load("stats_deaths"));
-        stats_level = Text(getWidth()/2-100+70, getHeight()/2+15+Y_POSITION_ADD+60,  "level:      " + SharedMemory.load("stats_level"));
+        stats_jumps = Text(getWidth()/2-100+70, getHeight()/2+15+Y_POSITION_ADD,     "jumps:    " + Store.load("stats_jumps"));
+        stats_deaths = Text(getWidth()/2-100+70, getHeight()/2+15+Y_POSITION_ADD+30, "deaths:   " + Store.load("stats_deaths"));
+        stats_level = Text(getWidth()/2-100+70, getHeight()/2+15+Y_POSITION_ADD+60,  "level:      " + Store.load("stats_level"));
 
     }
 
-    public: function onLogic(){
+    public: function onUpdate(){
 
-        if back.intersectsCursor() and Cursor.clicked() then {
-            finish();
+        if back.isHovered() and Mouse.isDown() then {
+            close();
         }
 
-        if Keyboard.keyPressed("1") then easteregg.move(-5, 0);
-        if Keyboard.keyPressed("2") then easteregg.move(5, 0);
+        if Keyboard.isDown("1") then easteregg.move(-5, 0);
+        if Keyboard.isDown("2") then easteregg.move(5, 0);
 
-        if easteregg.intersectsCursor() and Cursor.clicked(Cursor.RIGHT) then easteregg.moveToX(getWidth()/2-100+70);
+        if easteregg.isHovered() and Mouse.isDown(Mouse.RIGHT) then easteregg.setX(getWidth()/2-100+70);
 
-        if not getSize()[0] > 1000 or not getSize()[1] > 400 then finish();
+        if not getSize()[0] > 1000 or not getSize()[1] > 400 then close();
 
-        userLabel.detectNextInput();
+        userLabel.update();
 
         if userLabel.inputDetected() then{
             userLabel.setColor(0, 0, 0);
         }
 
-        if usernameBtn.intersectsCursor() and Cursor.clicked() then{
-            SharedMemory.store("username_entered", true);
-            SharedMemory.store("username", userLabel.getText());
+        if usernameBtn.isHovered() and Mouse.isDown() then{
+            Store.store("username_entered", true);
+            Store.store("username", userLabel.getInput());
         }
 
-        if eventBtn.intersectsCursor() and Cursor.clicked() then{
-            var eventManager = EventManager();
-            eventManager.addTimer(function(event){
+        if eventBtn.isHovered() and Mouse.isDown() then{
+            var loop = EventLoop();
+            loop.addTimer(function(event){
                 canvas.setFillColor(0, 0, 0);
                 canvas.clear();
                 canvas.setFillColor(1, 1, 1);
                 canvas.text(100, 100, "you are now in eventmode\npress any key to escape");
             });
-            eventManager.addKeyPressedListener(function(event){
-                print("custom eventmode closed");
-                quitEventMode();
+            loop.addKeyPressedListener(function[loop](event){
+                print("custom event loop closed");
+                loop.close();
             });
-            var intent = Intent(eventManager);
-            print("custom eventmode started");
-            intent.start();
+            print("custom event loop started");
+            push(loop);
         }
 
-        if pwdBtn.intersectsCursor() and Cursor.clicked() and not pwdVisibilitySwitch then{
-            if userLabel.getInputType() == EditText.TEXT then userLabel.setInputType(EditText.PASSWORD);
-            else if userLabel.getInputType() == EditText.PASSWORD then userLabel.setInputType(EditText.TEXT);
+        if pwdBtn.isHovered() and Mouse.isDown() and not pwdVisibilitySwitch then{
+            userLabel.setMasked(not userLabel.isMasked());
             pwdVisibilitySwitch = true;
         }
-        else if not Cursor.clicked() then pwdVisibilitySwitch = false;
+        else if not Mouse.isDown() then pwdVisibilitySwitch = false;
     }
 
 }
 
 
-Activity.startMainActivity(Game);
+run(Game);
 
 
 
