@@ -1,0 +1,1204 @@
+#*
+ * easel: games and interactive apps on the canvas, with activities, shapes and input.
+ *
+ * An app is a stack of activities (screens). The running activity calls `onLogic` and draws
+ * its shapes on every frame; an `Intent` starts another activity on top of it, and `finish`
+ * returns to the one below.
+ *
+ * ```
+ * from easel import Activity, Circle, Keyboard;
+ *
+ * class Game : Activity {
+ *     private:
+ *     var ball;
+ *
+ *     public:
+ *     function onCreate() {
+ *         ball = Circle(100, 100, 20, 0.9, 0.2, 0.2);
+ *     }
+ *
+ *     function onLogic() {
+ *         if Keyboard.keyPressed("d") then ball.move(5, 0);
+ *         if Keyboard.keyPressed("Escape") then finish();
+ *     }
+ * }
+ *
+ * Activity.startMainActivity(Game);
+ * ```
+ *
+ * Colors are red, green and blue (and alpha) from 0 to 1, as for `canvas`.
+ *#
+
+
+# ---------- running activities ----------
+
+#*
+ * The stack of activities and the loop that runs them, one per program. Used by easel itself:
+ * apps use `Activity.startMainActivity`, `Intent` and `Activity.finish`.
+ *#
+class Context {
+
+    private:
+    static var instance = null;
+
+    var stack = [];            # the activities (and EventManagers); the running one on top
+    var running = null;        # the activity whose frames run now
+    var inEventMode = false;
+    var finishingAll = false;
+    var finishCallback = null;
+
+    constructor() {}
+
+    public:
+    #* The one context. *#
+    static function getInstance() {
+        if instance == null then instance = Context();
+        return instance;
+    }
+
+    #* Whether an app is running. *#
+    function isRunning() {
+        return stack.size() != 0;
+    }
+
+    #* The activity whose frames run now (new shapes are added to it), or null. *#
+    function current() {
+        return running;
+    }
+
+    #* Whether the activity (or EventManager) is the top of the stack. *#
+    function isTop(activity) {
+        if stack.size() == 0 then return false;   # (and, or do not short-circuit)
+        return stack[stack.size() - 1] == activity;
+    }
+
+    #* Runs the app from its first intent until all activities are finished; returns then. *#
+    function run(intent) {
+        if isRunning() then throw "easel: the app is running already (start it once, with Activity.startMainActivity)";
+        stack.push(intent.getTarget());
+        prepare(intent);
+        while stack.size() != 0 do {
+            var top = stack[stack.size() - 1];
+            if Type(top) == EventManager then {
+                top.internalRun();
+                if isTop(top) then stack.pop();
+            }
+            else {
+                running = top;
+                top.internalRun();
+                running = null;
+                Keyboard.flush();   # a key or click belongs to the activity that saw it
+                Cursor.flush();
+                if not finishingAll and top.internalIsFinishing() and isTop(top) then {
+                    stack.pop();
+                    top.onClose();
+                }
+                # else: it started another activity, which is on top now
+            }
+            if finishingAll then {
+                while stack.size() != 0 do {
+                    var activity = stack.pop();
+                    if Type(activity) != EventManager then activity.onClose();
+                }
+            }
+        }
+        Keyboard.flush();
+        Cursor.flush();
+        if finishingAll then {
+            var callback = finishCallback;
+            finishingAll = false;
+            finishCallback = null;
+            if callback != null then callback();
+        }
+    }
+
+    #*
+     * Starts the target of the intent on top of the running activity, which is paused: its
+     * frame ends, and the target runs from the next frame on.
+     *#
+    function start(intent) {
+        if not isRunning() then throw "easel.Intent.start: no app is running: start it with Activity.startMainActivity";
+        var top = stack[stack.size() - 1];
+        if Type(top) != EventManager then top.internalPause();
+        stack.push(intent.getTarget());
+        prepare(intent);
+        endFrames();
+    }
+
+    #* Finishes all activities; then calls the callback (if not null). *#
+    function finishAll(callback) {
+        finishingAll = true;
+        finishCallback = callback;
+        endFrames();
+    }
+
+    #* Runs the event loop until `endFrames` (used by easel itself). *#
+    function runFrames() {
+        inEventMode = true;
+        enterEventMode();
+        inEventMode = false;
+    }
+
+    #* Ends the event loop of `runFrames`, if it runs (used by easel itself). *#
+    function endFrames() {
+        if inEventMode then quitEventMode();
+    }
+
+    private:
+    function prepare(intent) {
+        var target = intent.getTarget();
+        if Type(target) != EventManager then target.internalSetExtra(intent.getExtras());
+    }
+}
+
+
+#*
+ * Starts an activity (or a custom event loop, see `EventManager`), optionally with data for it:
+ *
+ * ```
+ * var intent = Intent(Settings);
+ * intent.putExtra({"volume": 3});
+ * intent.start();
+ * ```
+ *#
+class Intent {
+
+    private:
+    var target;
+    var extras = null;
+
+    public:
+    #*
+     * An intent for an activity class (a subclass of `Activity`; the activity is created now)
+     * or for an `EventManager`.
+     *#
+    constructor(activityOrEventManager) {
+        if Type(activityOrEventManager) == EventManager then {
+            target = activityOrEventManager;
+        }
+        else if Type(activityOrEventManager) == Type then {
+            if not Intent.isActivityClass(activityOrEventManager) then
+                throw "easel.Intent: the class must be a subclass of Activity, not " + activityOrEventManager;
+            target = activityOrEventManager();
+        }
+        else throw "easel.Intent: the argument must be a subclass of Activity or an EventManager, not " + activityOrEventManager;
+    }
+
+    #* Data for the activity, which it reads with `getExtra()`. *#
+    function putExtra(extras_) {
+        extras = extras_;
+    }
+
+    #* The data of `putExtra`, or null. *#
+    function getExtras() {
+        return extras;
+    }
+
+    #* The activity (or EventManager) that this intent starts. *#
+    function getTarget() {
+        return target;
+    }
+
+    #*
+     * Starts the activity on top of the running one, which is paused (`onPause`) until the new
+     * one finishes. Returns at once: the new activity runs from the next frame on.
+     *#
+    function start() {
+        Context.getInstance().start(this);
+    }
+
+    #* Whether the type is a subclass of Activity. *#
+    static function isActivityClass(type) {
+        var t = Type.superclass(type);
+        while t != null do {
+            if t == Activity then return true;
+            t = Type.superclass(t);
+        }
+        return false;
+    }
+}
+
+
+#*
+ * A custom event loop: functions for the timer and for the events of the canvas, instead of an
+ * activity. Started with an `Intent`, it runs until one of its functions calls `quitEventMode()`;
+ * then the activity below continues.
+ *
+ * ```
+ * var events = EventManager();
+ * events.addTimer(function(event) { canvas.clear(); canvas.text(100, 100, "press a key"); });
+ * events.addKeyPressedListener(function(event) { quitEventMode(); });
+ * Intent(events).start();
+ * ```
+ *#
+class EventManager {
+
+    private:
+    var table = {
+        "timer": [],
+        "canvas.keydown": [],
+        "canvas.keyup": [],
+        "canvas.mousedown": [],
+        "canvas.mouseup": [],
+        "canvas.mousemove": [],
+        "canvas.mouseout": [],
+        "canvas.resize": [],
+    };
+
+    function add(event, listener) {
+        if Type(listener) != Function then throw "easel.EventManager: a listener must be a Function, not " + listener;
+        table[event].push(listener);
+    }
+
+    public:
+    #* Calls the function on every frame (timer event). *#
+    function addTimer(listener) { add("timer", listener); }
+
+    #* Calls the function when a key is pressed (canvas.keydown). *#
+    function addKeyPressedListener(listener) { add("canvas.keydown", listener); }
+
+    #* Calls the function when a key is released (canvas.keyup). *#
+    function addKeyReleasedListener(listener) { add("canvas.keyup", listener); }
+
+    #* Calls the function when a mouse button is pressed (canvas.mousedown). *#
+    function addMousePressedListener(listener) { add("canvas.mousedown", listener); }
+
+    #* Calls the function when a mouse button is released (canvas.mouseup). *#
+    function addMouseReleasedListener(listener) { add("canvas.mouseup", listener); }
+
+    #* Calls the function when the mouse moves (canvas.mousemove). *#
+    function addMouseMoveListener(listener) { add("canvas.mousemove", listener); }
+
+    #* Calls the function when the mouse leaves the canvas (canvas.mouseout). *#
+    function addMouseOutListener(listener) { add("canvas.mouseout", listener); }
+
+    #* Calls the function when the canvas is resized (canvas.resize). *#
+    function addResizeListener(listener) { add("canvas.resize", listener); }
+
+    #* The listeners by event name. *#
+    function getListeners() {
+        return table;
+    }
+
+    #* Runs the event loop until a listener calls `quitEventMode()` (used by easel itself). *#
+    function internalRun() {
+        for var event in table.keys() do {
+            var listeners = table[event];
+            setEventHandler(event, function[listeners](e) { for var listener in listeners do listener(e); });
+        }
+        Context.getInstance().runFrames();
+        Keyboard.flush();
+        Cursor.flush();
+    }
+}
+
+
+# ---------- input ----------
+
+#* The state of the keyboard, for polling in `onLogic`: `Keyboard.keyPressed("a")`. *#
+class Keyboard {
+
+    private:
+    static var keys = {};
+
+    constructor() {}
+
+    public:
+    #* Whether the key is held down now, e.g. "a", "Enter", "Backspace", "ArrowLeft". *#
+    static function keyPressed(key) {
+        if not keys.has(key) then return false;
+        return keys[key];
+    }
+
+    #* Whether the key was pressed and is up again (false if it was not pressed since the activity started). *#
+    static function keyReleased(key) {
+        if not keys.has(key) then return false;
+        return not keys[key];
+    }
+
+    #* Forgets all keys (used by easel itself). *#
+    static function flush() {
+        keys = {};
+    }
+
+    #* The listener of canvas.keydown (used by easel itself). *#
+    static function internalKeyPressedListener(event) {
+        keys[event.key] = true;
+    }
+
+    #* The listener of canvas.keyup (used by easel itself). *#
+    static function internalKeyReleasedListener(event) {
+        keys[event.key] = false;
+    }
+}
+
+
+#* The state of the mouse, for polling in `onLogic`: `Cursor.clicked()`, `Cursor.pos()`. *#
+class Cursor {
+
+    public:
+    #* the left mouse button *#
+    static var LEFT = "left";
+    #* the right mouse button *#
+    static var RIGHT = "right";
+
+    private:
+    static var buttons = {};
+    static var position = null;
+    static var moved = false;
+    static var movedCalls = 10;
+    static var left = true;
+
+    constructor() {}
+
+    public:
+    #* Whether the button (`Cursor.LEFT` or `Cursor.RIGHT`) is held down now. *#
+    static function clicked(button="left") {
+        if not buttons.has(button) then return false;
+        return buttons[button];
+    }
+
+    #* The position [x, y] of the mouse on the canvas; [-10, -10] before it moved. *#
+    static function pos() {
+        if position == null then return [-10, -10];
+        return position;
+    }
+
+    #* The x coordinate of the mouse (see `pos`). *#
+    static function posX() {
+        return Cursor.pos()[0];
+    }
+
+    #* The y coordinate of the mouse (see `pos`). *#
+    static function posY() {
+        return Cursor.pos()[1];
+    }
+
+    #* Whether the mouse moved recently (within the last 10 calls). *#
+    static function moving() {
+        movedCalls -= 1;
+        var m = moved;
+        if movedCalls <= 0 then {
+            moved = false;
+            movedCalls = 10;
+        }
+        return m;
+    }
+
+    #* Whether the mouse left the canvas since the last call. *#
+    static function movingOutside() {
+        var m = left;
+        left = false;
+        return m;
+    }
+
+    #* Forgets the buttons that are held down (used by easel itself). *#
+    static function flush() {
+        buttons = {};
+    }
+
+    #* The listener of canvas.mousedown (used by easel itself). *#
+    static function internalClickListener(event) {
+        buttons[event.button] = true;
+    }
+
+    #* The listener of canvas.mouseup (used by easel itself). *#
+    static function internalReleaseListener(event) {
+        buttons[event.button] = false;
+    }
+
+    #* The listener of canvas.mousemove (used by easel itself). *#
+    static function internalMoveListener(event) {
+        moved = true;
+        position = [event.x, event.y];
+    }
+
+    #* The listener of canvas.mouseout (used by easel itself). *#
+    static function internalCursorOutsideListener(event) {
+        left = true;
+    }
+}
+
+
+# ---------- activities ----------
+
+#*
+ * A screen of the app. Subclasses override the lifecycle functions:
+ *
+ * - `onCreate()`: once, when the activity starts: create its shapes here
+ * - `onLogic()`: on every frame, before the shapes are drawn
+ * - `onPause()`: when it started another activity; `onResume()` when that one finished
+ * - `onClose()`: when it finished
+ *
+ * The first activity is started with `Activity.startMainActivity(MyActivity)`, others with an
+ * `Intent`. Shapes that are created while an activity runs belong to it and are drawn on every
+ * frame, until they are removed.
+ *#
+class Activity {
+
+    private:
+    var shapes = [];
+    var background;
+    var extra = null;
+    var created = false;
+    var paused = false;
+    var finishing = false;
+
+    protected:
+    #* An activity with the background color [red, green, blue] (white by default). *#
+    constructor(background_=[1, 1, 1]) {
+        background = background_;
+    }
+
+    public:
+    #*
+     * Runs the app: starts the activity class and returns when all activities are finished.
+     * Called once, at the start of the program.
+     *#
+    static function startMainActivity(activityClass) {
+        Context.getInstance().run(Intent(activityClass));
+    }
+
+    # ---------- overridable ----------
+
+    #* Called once, when the activity starts: create its shapes here. *#
+    function onCreate() {}
+
+    #* Called on every frame, before the shapes are drawn: the logic of the activity. *#
+    function onLogic() {}
+
+    #* Called when the activity started another one. *#
+    function onPause() {}
+
+    #* Called when the activity that this one started finished, and this one continues. *#
+    function onResume() {}
+
+    #* Called when the activity finished. *#
+    function onClose() {}
+
+    # ---------- shapes ----------
+
+    #* Adds the shape, so that it is drawn (shapes are added when they are created). *#
+    function add(shape) {
+        for var s in shapes do if s == shape then return;
+        shapes.push(shape);
+    }
+
+    #* Removes the shape (if the activity has it), so that it is no longer drawn. *#
+    function remove(shape) {
+        for var i in 0:shapes.size() do {
+            if shapes[i] == shape then {
+                shapes.remove(i);
+                return;
+            }
+        }
+    }
+
+    #* The shapes of the activity, in drawing order (a copy). *#
+    function getShapes() {
+        return Array(shapes);
+    }
+
+    protected:
+    # ---------- for subclasses ----------
+
+    #* Finishes this activity: the one below continues (or the app ends). *#
+    function finish() {
+        finishing = true;
+        Context.getInstance().endFrames();
+    }
+
+    #* Finishes all activities; then calls the callback (if given). *#
+    function finishAffinity(callback=null) {
+        if callback != null and Type(callback) != Function then
+            throw "easel.Activity.finishAffinity: the callback must be a Function, not " + callback;
+        Context.getInstance().finishAll(callback);
+    }
+
+    #* Sets the background color (red, green, blue from 0 to 1). *#
+    function setBackground(r, g, b) {
+        background = [r, g, b];
+    }
+
+    #* The size of the canvas, [width, height]. *#
+    function getSize() {
+        return [canvas.width(), canvas.height()];
+    }
+
+    #* The width of the canvas. *#
+    function getWidth() {
+        return canvas.width();
+    }
+
+    #* The height of the canvas. *#
+    function getHeight() {
+        return canvas.height();
+    }
+
+    #* The data that the intent of this activity brought (`Intent.putExtra`), or null. *#
+    function getExtra() {
+        return extra;
+    }
+
+    #* Removes all shapes. *#
+    function clear() {
+        shapes = [];
+    }
+
+    public:
+    # ---------- used by easel itself ----------
+
+    #* Sets the data of the intent (used by easel itself). *#
+    function internalSetExtra(extra_) {
+        extra = extra_;
+    }
+
+    #* Whether `finish` was called (used by easel itself). *#
+    function internalIsFinishing() {
+        return finishing;
+    }
+
+    #* Pauses the activity because it started another one (used by easel itself). *#
+    function internalPause() {
+        paused = true;
+        this.onPause();
+    }
+
+    #* Runs the frames of the activity until it finishes or starts another one (used by easel itself). *#
+    function internalRun() {
+        var context = Context.getInstance();
+        if not created then {
+            created = true;
+            this.onCreate();
+        }
+        if paused and context.isTop(this) then {
+            paused = false;
+            this.onResume();
+        }
+        # onCreate or onResume may have finished it or started another activity
+        if finishing or not context.isTop(this) then return;
+
+        setEventHandler("timer", frame);
+        setEventHandler("canvas.keydown", Keyboard.internalKeyPressedListener);
+        setEventHandler("canvas.keyup", Keyboard.internalKeyReleasedListener);
+        setEventHandler("canvas.mousedown", Cursor.internalClickListener);
+        setEventHandler("canvas.mouseup", Cursor.internalReleaseListener);
+        setEventHandler("canvas.mousemove", Cursor.internalMoveListener);
+        setEventHandler("canvas.mouseout", Cursor.internalCursorOutsideListener);
+        context.runFrames();
+    }
+
+    private:
+    #* One frame: the logic, then the background and the shapes that are not hidden. *#
+    function frame(event) {
+        this.onLogic();
+        canvas.setOpacity(1);
+        canvas.setFillColor(background[0], background[1], background[2]);
+        canvas.clear();
+        for var shape in Array(shapes) do {
+            if not shape.isHidden() then shape.internalDraw();
+        }
+    }
+}
+
+
+# ---------- shapes ----------
+
+#*
+ * A shape on the canvas, at a position [x, y], with a color and an opacity. A shape that is
+ * created while an activity runs is added to it and drawn on every frame.
+ *#
+class Shape {
+
+    protected:
+    var pos;
+    var rgb;
+    var hidden = false;
+    var opacity = 1;
+
+    #* A shape at (x, y) with the color (red, green, blue from 0 to 1). *#
+    constructor(x, y, r=0, g=0, b=0) {
+        pos = [x, y];
+        rgb = [r, g, b, 1];
+        var activity = Context.getInstance().current();
+        if activity != null then activity.add(this);
+    }
+
+    public:
+    #* Moves the shape by (dx, dy). *#
+    function move(dx, dy) {
+        pos = [pos[0] + dx, pos[1] + dy];
+    }
+
+    #* Moves the shape to (x, y). *#
+    function moveTo(x, y) {
+        pos = [x, y];
+    }
+
+    #* Moves the shape to the x coordinate. *#
+    function moveToX(x) {
+        pos = [x, pos[1]];
+    }
+
+    #* Moves the shape to the y coordinate. *#
+    function moveToY(y) {
+        pos = [pos[0], y];
+    }
+
+    #* Sets the color (red, green, blue, alpha from 0 to 1). *#
+    function setColor(r, g, b, alpha=1) {
+        rgb = [r, g, b, alpha];
+    }
+
+    #* The color [red, green, blue, alpha]. *#
+    function getColor() {
+        return Array(rgb);
+    }
+
+    #* The position [x, y] (the top left corner of rectangles and images, the center of circles). *#
+    function getPosition() {
+        return Array(pos);
+    }
+
+    #* The x coordinate of the position. *#
+    function getPositionX() {
+        return this.getPosition()[0];
+    }
+
+    #* The y coordinate of the position. *#
+    function getPositionY() {
+        return this.getPosition()[1];
+    }
+
+    #* Hides the shape (true) or shows it again (false). *#
+    function setHidden(hidden_) {
+        hidden = hidden_;
+    }
+
+    #* Whether the shape is hidden. *#
+    function isHidden() {
+        return hidden;
+    }
+
+    #* Sets the opacity, from 0 (invisible) to 1. *#
+    function setOpacity(value) {
+        opacity = value;
+    }
+
+    #* The opacity, from 0 to 1. *#
+    function getOpacity() {
+        return opacity;
+    }
+
+    #*
+     * The bounding box [x, y, width, height] that collisions are tested with, or null if the
+     * shape has none (a Text: its size is not known).
+     *#
+    function getBounds() {
+        return null;
+    }
+
+    #* Whether the point [x, y] is in the shape. *#
+    function intersectsPoint(point) {
+        var b = this.getBounds();
+        if b == null then return false;
+        return b[0] <= point[0] and point[0] <= b[0] + b[2] and b[1] <= point[1] and point[1] <= b[1] + b[3];
+    }
+
+    #* Whether the mouse is over the shape. *#
+    function intersectsCursor() {
+        return this.intersectsPoint(Cursor.pos());
+    }
+
+    #* Whether the shape overlaps the other one (circles exactly, other shapes by their bounds). *#
+    function intersects(other) {
+        return Shape.overlap(this, other);
+    }
+
+    #* Draws the shape (used by easel itself; every kind of shape overrides it). *#
+    function internalDraw() {
+        throw "easel.Shape: " + Type(this) + " does not override internalDraw";
+    }
+
+    #* Whether the shapes overlap (used by easel itself). *#
+    static function overlap(a, b) {
+        if Type(a) == Circle and Type(b) == Circle then {
+            var pa = a.getPosition();
+            var pb = b.getPosition();
+            return (pa[0] - pb[0]) ^ 2 + (pa[1] - pb[1]) ^ 2 <= (a.getRadius() + b.getRadius()) ^ 2;
+        }
+        if Type(b) == Circle then return Shape.overlap(b, a);
+        var bb = b.getBounds();
+        if bb == null then return false;
+        if Type(a) == Circle then {
+            # the point of the box that is closest to the center of the circle
+            var c = a.getPosition();
+            var x = Shape.clamp(c[0], bb[0], bb[0] + bb[2]);
+            var y = Shape.clamp(c[1], bb[1], bb[1] + bb[3]);
+            return (c[0] - x) ^ 2 + (c[1] - y) ^ 2 <= a.getRadius() ^ 2;
+        }
+        var ba = a.getBounds();
+        if ba == null then return false;
+        return ba[0] <= bb[0] + bb[2] and bb[0] <= ba[0] + ba[2] and ba[1] <= bb[1] + bb[3] and bb[1] <= ba[1] + ba[3];
+    }
+
+    #* The value, limited to [low, high] (used by easel itself). *#
+    static function clamp(value, low, high) {
+        if value < low then return low;
+        if value > high then return high;
+        return value;
+    }
+}
+
+
+#* A filled circle around its position. *#
+class Circle : Shape {
+
+    private:
+    var radius;
+
+    public:
+    #* A circle around (x, y) with the radius and the color (red, green, blue from 0 to 1). *#
+    constructor(x, y, radius_, r=0, g=0, b=0) : super(x, y, r, g, b) {
+        radius = radius_;
+    }
+
+    #* The radius. *#
+    function getRadius() {
+        return radius;
+    }
+
+    #* Sets the radius. *#
+    function setRadius(radius_) {
+        radius = radius_;
+    }
+
+    #* The square around the circle, [x, y, width, height]. *#
+    function getBounds() {
+        return [pos[0] - radius, pos[1] - radius, 2 * radius, 2 * radius];
+    }
+
+    #* Whether the point [x, y] is in the circle. *#
+    function intersectsPoint(point) {
+        return (point[0] - pos[0]) ^ 2 + (point[1] - pos[1]) ^ 2 <= radius ^ 2;
+    }
+
+    function internalDraw() {
+        canvas.setFillColor(rgb[0], rgb[1], rgb[2], rgb[3]);
+        canvas.setOpacity(opacity);
+        canvas.fillCircle(pos[0], pos[1], radius);
+    }
+}
+
+
+#* A filled rectangle; its position is the top left corner. *#
+class Rectangle : Shape {
+
+    private:
+    var w;
+    var h;
+
+    public:
+    #* A rectangle at (x, y) with the size and the color (red, green, blue from 0 to 1). *#
+    constructor(x, y, width, height, r=0, g=0, b=0) : super(x, y, r, g, b) {
+        w = width;
+        h = height;
+    }
+
+    #* Sets the size. *#
+    function setSize(width, height) {
+        w = width;
+        h = height;
+    }
+
+    #* The size [width, height]. *#
+    function getSize() {
+        return [w, h];
+    }
+
+    #* The width. *#
+    function getWidth() {
+        return w;
+    }
+
+    #* The height. *#
+    function getHeight() {
+        return h;
+    }
+
+    #* The rectangle, [x, y, width, height]. *#
+    function getBounds() {
+        return [pos[0], pos[1], w, h];
+    }
+
+    function internalDraw() {
+        canvas.setFillColor(rgb[0], rgb[1], rgb[2], rgb[3]);
+        canvas.setOpacity(opacity);
+        canvas.fillRect(pos[0], pos[1], w, h);
+    }
+}
+
+
+#* A text at its position. Its size is not known, so it does not collide (`getBounds` is null). *#
+class Text : Shape {
+
+    public:
+    #* the text starts at its position *#
+    static var ALIGNMENT_LEFT = "left";
+    #* the text ends at its position *#
+    static var ALIGNMENT_RIGHT = "right";
+    #* the text is centered on its position *#
+    static var ALIGNMENT_CENTER = "center";
+
+    private:
+    var txt;
+    var font = "Helvetica";
+    var size = 16;
+    var alignment = "left";
+
+    public:
+    #* The text at (x, y) with the color (red, green, blue from 0 to 1). *#
+    constructor(x, y, text, r=0, g=0, b=0) : super(x, y, r, g, b) {
+        txt = "" + text;
+    }
+
+    #* The number of characters. *#
+    function length() {
+        return txt.size();
+    }
+
+    #* The text. *#
+    function getText() {
+        return txt;
+    }
+
+    #* Sets the text (anything is converted to a String). *#
+    function setText(text) {
+        txt = "" + text;
+    }
+
+    #* Sets the font size. *#
+    function setSize(size_) {
+        size = size_;
+    }
+
+    #* The font size. *#
+    function getSize() {
+        return size;
+    }
+
+    #* Sets the font, e.g. "Helvetica" or "Courier". *#
+    function setFont(font_) {
+        font = font_;
+    }
+
+    #* The font. *#
+    function getFont() {
+        return font;
+    }
+
+    #* Sets the alignment: `Text.ALIGNMENT_LEFT`, `ALIGNMENT_CENTER` or `ALIGNMENT_RIGHT`. *#
+    function setAlignment(alignment_) {
+        if alignment_ != "left" and alignment_ != "center" and alignment_ != "right" then
+            throw "easel.Text.setAlignment: the alignment must be \"left\", \"center\" or \"right\", not " + alignment_;
+        alignment = alignment_;
+    }
+
+    #* The alignment. *#
+    function getAlignment() {
+        return alignment;
+    }
+
+    function internalDraw() {
+        canvas.setFillColor(rgb[0], rgb[1], rgb[2], rgb[3]);
+        canvas.setOpacity(opacity);
+        canvas.setFont(font, size);
+        canvas.setTextAlign(alignment);
+        canvas.text(pos[0], pos[1], txt);
+    }
+}
+
+
+#*
+ * A filled polygon. Its first corner is its position (the alignment point); `add` adds corners
+ * relative to it, so moving the polygon moves all corners.
+ *
+ * ```
+ * var spike = Polygon(100, 300);   # the bottom left corner
+ * spike.add(30, 0);
+ * spike.add(15, -40);
+ * ```
+ *#
+class Polygon : Shape {
+
+    private:
+    var corners = [[0, 0]];   # relative to the alignment point
+
+    public:
+    #* A polygon with its first corner at (x, y) and the color (red, green, blue from 0 to 1). *#
+    constructor(x, y, r=0, g=0, b=0) : super(x, y, r, g, b) {}
+
+    #* Adds a corner at (dx, dy) from the alignment point. *#
+    function add(dx, dy) {
+        corners.push([dx, dy]);
+    }
+
+    #* The corners on the canvas, [[x, y], ...]. *#
+    function getCorners() {
+        var result = [];
+        for var c in corners do result.push([pos[0] + c[0], pos[1] + c[1]]);
+        return result;
+    }
+
+    #* The alignment point [x, y] (the first corner). *#
+    function getAlignmentPoint() {
+        return Array(pos);
+    }
+
+    #* The top left corner [x, y] of the bounds (not the alignment point). *#
+    function getPosition() {
+        var b = this.getBounds();
+        return [b[0], b[1]];
+    }
+
+    #* The size [width, height] of the bounds. *#
+    function getSize() {
+        var b = this.getBounds();
+        return [b[2], b[3]];
+    }
+
+    #* The smallest rectangle around the corners, [x, y, width, height]. *#
+    function getBounds() {
+        var minX = 0;
+        var maxX = 0;
+        var minY = 0;
+        var maxY = 0;
+        for var c in corners do {
+            if c[0] < minX then minX = c[0];
+            if c[0] > maxX then maxX = c[0];
+            if c[1] < minY then minY = c[1];
+            if c[1] > maxY then maxY = c[1];
+        }
+        return [pos[0] + minX, pos[1] + minY, maxX - minX, maxY - minY];
+    }
+
+    function internalDraw() {
+        canvas.setFillColor(rgb[0], rgb[1], rgb[2], rgb[3]);
+        canvas.setOpacity(opacity);
+        canvas.fillArea(getCorners());
+    }
+}
+
+
+#* An image (a data URI, as for `canvas.Bitmap`); its position is the top left corner. *#
+class ImageView : Shape {
+
+    private:
+    var bitmap;
+    var source;
+    var height;
+
+    public:
+    #* The image at (x, y), scaled to the height (its own height if null). *#
+    constructor(x, y, source_, height_=null) : super(x, y) {
+        source = source_;
+        height = height_;
+        bitmap = canvas.Bitmap(source, height);
+    }
+
+    #* Shows another image (at the same height). *#
+    function setSource(source_) {
+        source = source_;
+        bitmap = canvas.Bitmap(source, height);
+    }
+
+    #* The image (a data URI). *#
+    function getSource() {
+        return source;
+    }
+
+    #* Scales the image to the height. *#
+    function setHeight(height_) {
+        height = height_;
+        bitmap = canvas.Bitmap(source, height);
+    }
+
+    #* The size [width, height]. *#
+    function getSize() {
+        return [bitmap.width(), bitmap.height()];
+    }
+
+    #* The width. *#
+    function getWidth() {
+        return bitmap.width();
+    }
+
+    #* The height. *#
+    function getHeight() {
+        return bitmap.height();
+    }
+
+    #* The image, [x, y, width, height]. *#
+    function getBounds() {
+        return [pos[0], pos[1], bitmap.width(), bitmap.height()];
+    }
+
+    function internalDraw() {
+        canvas.setOpacity(opacity);
+        canvas.paintImage(pos[0], pos[1], bitmap);
+    }
+}
+
+
+#*
+ * A text that the user types into: call `detectNextInput()` in `onLogic`. With
+ * `setInputType(EditText.PASSWORD)` it shows stars.
+ *#
+class EditText : Text {
+
+    public:
+    #* shows the input *#
+    static var TEXT = 0;
+    #* shows a star for every character *#
+    static var PASSWORD = 1;
+
+    private:
+    static var CHARACTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890 .,:;-_#'+*~?ß=)(}{][&%$§@!/<>|\"\\";
+
+    var lastInputDetected = false;
+    var maxLineLength;
+    var maxLines;
+    var lines = [""];
+    var inputType = 0;
+
+    public:
+    #*
+     * An input at (x, y) that starts with the text, with at most `maxLineLength` characters per
+     * line and at most `maxLines` lines (null: no limit), and the color (red, green, blue from 0 to 1).
+     *#
+    constructor(x, y, text="", maxLineLength_=null, maxLines_=1, r=0, g=0, b=0) : super(x, y, text, r, g, b) {
+        maxLineLength = maxLineLength_;
+        maxLines = maxLines_;
+        for var c in ("" + text).split("") do type(c);
+        show();
+    }
+
+    #* The input, its lines separated by "\n". *#
+    function getInput() {
+        return String.join(lines, "\n");
+    }
+
+    #* Sets `EditText.TEXT` or `EditText.PASSWORD`. *#
+    function setInputType(type_) {
+        if type_ != EditText.TEXT and type_ != EditText.PASSWORD then
+            throw "easel.EditText.setInputType: the type must be EditText.TEXT or EditText.PASSWORD, not " + type_;
+        inputType = type_;
+        show();
+    }
+
+    #* `EditText.TEXT` or `EditText.PASSWORD`. *#
+    function getInputType() {
+        return inputType;
+    }
+
+    #*
+     * Reads the key that is pressed now, once per key press: a character is added, Backspace
+     * removes the last one, Enter starts a new line.
+     *#
+    function detectNextInput() {
+        var next = null;
+        if Keyboard.keyPressed("Backspace") then next = "Backspace";
+        else if Keyboard.keyPressed("Enter") then next = "\n";
+        else for var c in EditText.CHARACTERS.split("") do {
+            if Keyboard.keyPressed(c) then {
+                next = c;
+                break;
+            }
+        }
+
+        if next == null then {
+            lastInputDetected = false;
+            return;
+        }
+        if lastInputDetected then return;   # the key is still held down
+        lastInputDetected = true;
+        type(next);
+        show();
+    }
+
+    #* Whether a key is typed into the input now (it is held down since `detectNextInput` read it). *#
+    function inputDetected() {
+        return lastInputDetected;
+    }
+
+    private:
+    function type(key) {
+        var last = lines[lines.size() - 1];
+        if key == "Backspace" then {
+            if last.size() != 0 then lines[lines.size() - 1] = last.slice(0, last.size() - 1);
+            else if lines.size() > 1 then lines.pop();
+        }
+        else if key == "\n" then {
+            if EditText.below(lines.size(), maxLines) then lines.push("");
+        }
+        else if EditText.below(last.size(), maxLineLength) then lines[lines.size() - 1] = last + key;
+        else if EditText.below(lines.size(), maxLines) then lines.push(key);
+    }
+
+    public:
+    #* Whether the count is below the limit (null: no limit; used by easel itself). *#
+    static function below(count, limit) {
+        if limit == null then return true;
+        return count < limit;
+    }
+
+    private:
+    function show() {
+        if inputType == EditText.PASSWORD then {
+            var shown = [];
+            for var line in lines do {
+                var stars = "";
+                for var i in 0:line.size() do stars += "*";
+                shown.push(stars);
+            }
+            setText(String.join(shown, "\n"));
+        }
+        else setText(String.join(lines, "\n"));
+    }
+}
+
+
+# ---------- other ----------
+
+#* Values that activities share, by name: `SharedMemory.store("score", 3)`, `SharedMemory.load("score", 0)`. *#
+class SharedMemory {
+
+    private:
+    static var memory = {};
+
+    constructor() {}
+
+    public:
+    #* Stores the value under the key (a String). *#
+    static function store(key, value) {
+        if Type(key) != String then throw "easel.SharedMemory.store: the key must be a String, not " + key;
+        memory[key] = value;
+    }
+
+    #* The value stored under the key, or the default if there is none. *#
+    static function load(key, default_=null) {
+        if Type(key) != String then throw "easel.SharedMemory.load: the key must be a String, not " + key;
+        if not memory.has(key) then return default_;
+        return memory[key];
+    }
+
+    #* Whether a value is stored under the key. *#
+    static function has(key) {
+        return memory.has(key);
+    }
+
+    #* Removes the value stored under the key (if there is one). *#
+    static function remove(key) {
+        if memory.has(key) then memory.remove(key);
+    }
+}
