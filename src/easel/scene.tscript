@@ -7,10 +7,14 @@ from easel.input import Keyboard, Mouse;
 
 
 #*
- * A screen of the app. Subclasses override the lifecycle functions:
+ * A screen of the app. Subclasses override the functions they need:
  *
  * - `onCreate()`: once, when the scene starts: create its shapes here
  * - `onUpdate()`: on every frame, before the shapes are drawn
+ * - `onDraw()`: on every frame, after the shapes are drawn: draw with `canvas` here
+ * - `onKeyDown(key)`, `onKeyUp(key)`: when a key is pressed (again while it is held) or released
+ * - `onMouseDown(button, x, y)`, `onMouseUp(button, x, y)`, `onMouseMove(x, y)`: mouse events
+ * - `onResize(width, height)`: when the canvas changes its size
  * - `onPause()`: when it pushed another scene; `onResume()` when that one closed
  * - `onClose()`: when it closed
  *
@@ -23,6 +27,7 @@ class Scene {
     var shapes = [];
     var background;
     var data = null;
+    var focused = null;
     var created = false;
     var paused = false;
     var closing = false;
@@ -34,13 +39,16 @@ class Scene {
     }
 
     public:
-    # ---------- overridable ----------
+    # ---------- overridable: the lifecycle ----------
 
     #* Called once, when the scene starts: create its shapes here. *#
     function onCreate() {}
 
     #* Called on every frame, before the shapes are drawn: the logic of the scene. *#
     function onUpdate() {}
+
+    #* Called on every frame, after the shapes are drawn: draw more with `canvas` here. *#
+    function onDraw() {}
 
     #* Called when the scene pushed another one. *#
     function onPause() {}
@@ -50,6 +58,30 @@ class Scene {
 
     #* Called when the scene closed. *#
     function onClose() {}
+
+    # ---------- overridable: input ----------
+
+    #*
+     * Called when a key is pressed, and again and again while it is held: the key is a character
+     * ("a", "A", "1", " ") or a name ("Enter", "Escape", "Backspace", "ArrowLeft", "Shift", "F1").
+     * The focused `TextInput` (if any) gets the key first.
+     *#
+    function onKeyDown(key) {}
+
+    #* Called when a key is released (see `onKeyDown`). *#
+    function onKeyUp(key) {}
+
+    #* Called when a mouse button ("left", "middle" or "right") is pressed at (x, y). *#
+    function onMouseDown(button, x, y) {}
+
+    #* Called when a mouse button ("left", "middle" or "right") is released at (x, y). *#
+    function onMouseUp(button, x, y) {}
+
+    #* Called when the mouse moves to (x, y). *#
+    function onMouseMove(x, y) {}
+
+    #* Called when the canvas changes its size. *#
+    function onResize(width, height) {}
 
     # ---------- shapes ----------
 
@@ -61,6 +93,7 @@ class Scene {
 
     #* Removes the shape (if the scene has it), so that it is no longer drawn. *#
     function remove(shape) {
+        if focused == shape then focused = null;
         for var i in 0:shapes.size() do {
             if shapes[i] == shape then {
                 shapes.remove(i);
@@ -72,6 +105,11 @@ class Scene {
     #* The shapes of the scene, in drawing order (a copy). *#
     function getShapes() {
         return Array(shapes);
+    }
+
+    #* The `TextInput` that gets the keys, or null. *#
+    function getFocused() {
+        return focused;
     }
 
     protected:
@@ -111,10 +149,16 @@ class Scene {
     #* Removes all shapes. *#
     function clear() {
         shapes = [];
+        focused = null;
     }
 
     public:
     # ---------- used by easel itself ----------
+
+    #* Gives the keys to the input (or to none: null; used by easel itself, see `TextInput.focus`). *#
+    function internalSetFocused(input) {
+        focused = input;
+    }
 
     #* Sets the data of `push` (used by easel itself). *#
     function internalSetData(data_) {
@@ -157,24 +201,60 @@ class Scene {
         if closing or not runtime.isTop(this) then return;
 
         setEventHandler("timer", frame);
-        setEventHandler("canvas.keydown", Keyboard.internalKeyDown);
-        setEventHandler("canvas.keyup", Keyboard.internalKeyUp);
-        setEventHandler("canvas.mousedown", Mouse.internalMouseDown);
-        setEventHandler("canvas.mouseup", Mouse.internalMouseUp);
-        setEventHandler("canvas.mousemove", Mouse.internalMouseMove);
+        setEventHandler("canvas.keydown", keyDown);
+        setEventHandler("canvas.keyup", keyUp);
+        setEventHandler("canvas.mousedown", mouseDown);
+        setEventHandler("canvas.mouseup", mouseUp);
+        setEventHandler("canvas.mousemove", mouseMove);
         setEventHandler("canvas.mouseout", Mouse.internalMouseOut);
+        setEventHandler("canvas.resize", resize);
         runtime.runFrames();
     }
 
     private:
-    #* One frame: the logic, then the background and the shapes that are not hidden. *#
+    #* One frame: the logic, then the background, the shapes that are not hidden and `onDraw`. *#
     function frame(event) {
         this.onUpdate();
+        if closing or not Runtime.getInstance().isTop(this) then return;   # it closed or pushed a scene
         canvas.setOpacity(1);
         canvas.setFillColor(background[0], background[1], background[2]);
         canvas.clear();
         for var shape in Array(shapes) do {
             if not shape.isHidden() then shape.draw();
         }
+        canvas.setOpacity(1);
+        this.onDraw();
+    }
+
+    # the handlers of the canvas events: the state of the input, then the scene
+
+    function keyDown(event) {
+        Keyboard.internalKeyDown(event);
+        if focused != null then focused.internalKey(event.key);
+        this.onKeyDown(event.key);
+    }
+
+    function keyUp(event) {
+        Keyboard.internalKeyUp(event);
+        this.onKeyUp(event.key);
+    }
+
+    function mouseDown(event) {
+        Mouse.internalMouseDown(event);
+        this.onMouseDown(event.button, event.x, event.y);
+    }
+
+    function mouseUp(event) {
+        Mouse.internalMouseUp(event);
+        this.onMouseUp(event.button, event.x, event.y);
+    }
+
+    function mouseMove(event) {
+        Mouse.internalMouseMove(event);
+        this.onMouseMove(event.x, event.y);
+    }
+
+    function resize(event) {
+        this.onResize(event.width, event.height);
     }
 }

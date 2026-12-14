@@ -25,12 +25,13 @@ class Shape {
     var rgb;
     var hidden = false;
     var opacity = 1;
+    var scene;   # the scene that draws it, or null
 
     #* A shape at (x, y) with the color (red, green, blue from 0 to 1). *#
     constructor(x, y, r=0, g=0, b=0) {
         pos = [x, y];
         rgb = [r, g, b, 1];
-        var scene = Runtime.getInstance().current();
+        scene = Runtime.getInstance().current();
         if scene != null then scene.add(this);
     }
 
@@ -461,15 +462,23 @@ class Image : Shape {
 
 
 #*
- * A text that the user types into: call `update()` in `onUpdate`. With `setMasked(true)` it
- * shows stars, as for a password.
+ * A text that the user types into. It gets the keys while it is focused: the first input of a
+ * scene is focused when it is created, `focus()` focuses another one. Every character can be
+ * typed, Backspace removes the last one and Enter starts a new line (if the input has more than
+ * one line); keys pressed with Control, Alt or Meta are not typed. With `setMasked(true)` it shows
+ * stars, as for a password.
+ *
+ * ```
+ * var name = TextInput(100, 100, "", 20);   # one line of at most 20 characters
+ * ...
+ * function onKeyDown(key) {
+ *     if key == "Enter" then Store.store("name", name.getInput());
+ * }
+ * ```
  *#
 class TextInput : Text {
 
     private:
-    static var CHARACTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890 .,:;-_#'+*~?ß=)(}{][&%$§@!/<>|\"\\";
-
-    var lastInputDetected = false;
     var maxLineLength;
     var maxLines;
     var lines = [""];
@@ -485,11 +494,21 @@ class TextInput : Text {
         maxLines = maxLines_;
         for var c in ("" + text).split("") do type(c);
         show();
+        if scene != null then {
+            if scene.getFocused() == null then scene.internalSetFocused(this);
+        }
     }
 
     #* The input, its lines separated by "\n". *#
     function getInput() {
         return String.join(lines, "\n");
+    }
+
+    #* Replaces the input (it is cut to the limits of the input). *#
+    function setInput(text) {
+        lines = [""];
+        for var c in ("" + text).split("") do type(c);
+        show();
     }
 
     #* Shows a star for every character (true), or the input (false). *#
@@ -503,34 +522,26 @@ class TextInput : Text {
         return masked;
     }
 
-    #*
-     * Reads the key that is pressed now, once per key press: a character is added, Backspace
-     * removes the last one, Enter starts a new line.
-     *#
-    function update() {
-        var next = null;
-        if Keyboard.isDown("Backspace") then next = "Backspace";
-        else if Keyboard.isDown("Enter") then next = "\n";
-        else for var c in TextInput.CHARACTERS.split("") do {
-            if Keyboard.isDown(c) then {
-                next = c;
-                break;
-            }
-        }
-
-        if next == null then {
-            lastInputDetected = false;
-            return;
-        }
-        if lastInputDetected then return;   # the key is still held down
-        lastInputDetected = true;
-        type(next);
-        show();
+    #* Makes this the input of its scene that gets the keys. *#
+    function focus() {
+        if scene == null then throw "easel.shapes.TextInput.focus: the input belongs to no scene (create it while a scene runs)";
+        scene.internalSetFocused(this);
     }
 
-    #* Whether a key is typed into the input now (it is held down since `update` read it). *#
-    function inputDetected() {
-        return lastInputDetected;
+    #* Whether this input gets the keys. *#
+    function isFocused() {
+        if scene == null then return false;
+        return scene.getFocused() == this;
+    }
+
+    #* Types the key, a key of `Scene.onKeyDown` (used by easel itself). *#
+    function internalKey(key) {
+        if Keyboard.isDown("Control") or Keyboard.isDown("Alt") or Keyboard.isDown("Meta") then return;
+        if key == "Backspace" or key == "Enter" or key.size() == 1 then {
+            if key == "Enter" then type("\n");
+            else type(key);
+            show();
+        }
     }
 
     #* Whether the count is below the limit (null: no limit; used by easel itself). *#

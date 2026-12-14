@@ -1,5 +1,5 @@
 
-from easel import Scene, EventLoop, Store, run, push;
+from easel import Scene, Store, run, push;
 from easel.shapes import Circle, Rectangle, Text, Polygon, Image, TextInput;
 from easel.input import Keyboard, Mouse;
 
@@ -35,11 +35,11 @@ class Game : Scene{
         nextLevel();
     }
 
-    public: function onUpdate(){
+    public: function onMouseDown(button, x, y){
+        if pauseBtn.contains([x, y]) then push(Pause);
+    }
 
-        if pauseBtn.isHovered() and Mouse.isDown() then{
-            push(Pause);
-        }
+    public: function onUpdate(){
 
         if Store.load("respawn") == true then{
             respawn();
@@ -284,26 +284,24 @@ class Pause : Scene{
         statsTxt = Text(getWidth()/2-100+80, getHeight()/3*2+200+15+Y_POSITION_ADD, "stats", 1, 1, 1);
     }
 
-    public: function onUpdate(){
+    public: function onMouseDown(button, x, y){
+        if resume.contains([x, y]) then close();
 
-        if resume.isHovered() and Mouse.isDown() then close();
-
-        if respawn.isHovered() and Mouse.isDown() then {
+        if respawn.contains([x, y]) then {
             Store.store("respawn", true);
             close();
         }
 
-        if quit.isHovered() and Mouse.isDown() then {
+        if quit.contains([x, y]) then {
             Store.store("quit", true);
             close();
         }
 
-        if stats.isHovered() and Mouse.isDown() then {
-            push(Stats);
-        }
+        if stats.contains([x, y]) then push(Stats);
+    }
 
+    public: function onUpdate(){
         if not getSize()[0] > 1000 or not getSize()[1] > 400 then close();
-
     }
 
 }
@@ -324,8 +322,6 @@ class Stats : Scene{
     var easteregg;
 
     var Y_POSITION_ADD = -200;
-
-    var pwdVisibilitySwitch = false;
 
 
 
@@ -359,58 +355,51 @@ class Stats : Scene{
 
     }
 
-    public: function onUpdate(){
+    public: function onMouseDown(button, x, y){
+        if back.contains([x, y]) then close();
 
-        if back.isHovered() and Mouse.isDown() then {
-            close();
-        }
+        if easteregg.contains([x, y]) and button == Mouse.RIGHT then easteregg.setX(getWidth()/2-100+70);
 
-        if Keyboard.isDown("1") then easteregg.move(-5, 0);
-        if Keyboard.isDown("2") then easteregg.move(5, 0);
-
-        if easteregg.isHovered() and Mouse.isDown(Mouse.RIGHT) then easteregg.setX(getWidth()/2-100+70);
-
-        if not getSize()[0] > 1000 or not getSize()[1] > 400 then close();
-
-        userLabel.update();
-
-        if userLabel.inputDetected() then{
-            userLabel.setColor(0, 0, 0);
-        }
-
-        if usernameBtn.isHovered() and Mouse.isDown() then{
+        if usernameBtn.contains([x, y]) then{
             Store.store("username_entered", true);
             Store.store("username", userLabel.getInput());
         }
 
-        if eventBtn.isHovered() and Mouse.isDown() then{
-            var loop = EventLoop();
-            loop.addTimer(function(event){
-                canvas.setFillColor(0, 0, 0);
-                canvas.clear();
-                canvas.setFillColor(1, 1, 1);
-                canvas.text(100, 100, "you are now in eventmode\npress any key to escape");
-            });
-            loop.addKeyPressedListener(function[loop](event){
-                print("custom event loop closed");
-                loop.close();
-            });
-            print("custom event loop started");
-            push(loop);
-        }
+        if eventBtn.contains([x, y]) then push(Message, "you are in a scene that draws with canvas\npress any key to go back");
 
-        if pwdBtn.isHovered() and Mouse.isDown() and not pwdVisibilitySwitch then{
-            userLabel.setMasked(not userLabel.isMasked());
-            pwdVisibilitySwitch = true;
-        }
-        else if not Mouse.isDown() then pwdVisibilitySwitch = false;
+        if pwdBtn.contains([x, y]) then userLabel.setMasked(not userLabel.isMasked());
+    }
+
+    public: function onKeyDown(key){
+        # the focused input (userLabel) got the key already
+        userLabel.setColor(0, 0, 0);
+    }
+
+    public: function onUpdate(){
+        # held keys: polling
+        if Keyboard.isDown("1") then easteregg.move(-5, 0);
+        if Keyboard.isDown("2") then easteregg.move(5, 0);
+
+        if not getSize()[0] > 1000 or not getSize()[1] > 400 then close();
     }
 
 }
 
 
+# a scene without shapes, which draws with canvas itself
+class Message : Scene{
+
+    public: constructor() : super([0, 0, 0]){}
+
+    public: function onDraw(){
+        canvas.setFillColor(1, 1, 1);
+        canvas.text(100, 100, getData());
+    }
+
+    public: function onKeyDown(key){
+        close();
+    }
+}
+
+
 run(Game);
-
-
-
-
