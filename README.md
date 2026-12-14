@@ -54,7 +54,6 @@ Then run `tscript install` (see [packages](https://github.com/Leko1705/Tscript/b
 | [Input](docs/input.md) | Input hooks, polling with `Keyboard` and `Mouse`, `TextInput` |
 | [Shapes](docs/shapes.md) | Circles, rectangles, texts, polygons, images, collisions, drawing with `canvas` |
 | [API reference](docs/reference.md) | Every class and function |
-| [Migrating from gamelib](docs/migrating_from_gamelib.md) | For code written for `gamelib.tscript` |
 
 Every class and function also has a doc comment (`#* ... *#`) in [src/easel](src/easel), which the
 IntelliJ plugin shows in its quick documentation.
