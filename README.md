@@ -45,6 +45,25 @@ easel = "0.1"
 
 Then run `tscript install` (see [packages](https://github.com/Leko1705/Tscript/blob/main/hotwo/packages.md)).
 
+### In the web IDE
+
+The [web IDE](https://tglas.github.io/tscript/) of the reference implementation has no modules.
+[`web-version/easel.tscript`](web-version/easel.tscript) is all of easel in one file: add it to
+your project there and include it at the top of your program, without the `from ... import` lines:
+
+```
+include "easel.tscript";
+
+class Game : Scene {
+    ...
+}
+
+run(Game);
+```
+
+Without a project, paste the file above your program instead. The file is generated from
+`src/easel`: after a change run `python3 web-version/bundle.py`.
+
 ## Documentation
 
 | Page | Contents |

@@ -1,0 +1,1508 @@
+#*
+ * easel for the web IDE: all of easel in one file (generated from src/easel by
+ * web-version/bundle.py, do not edit it).
+ *
+ * Add this file to your project in the web IDE and include it at the top of your program:
+ *
+ * ```
+ * include "easel.tscript";
+ *
+ * class Game : Scene {
+ *     public:
+ *     function onCreate() { Circle(100, 100, 20, 0.9, 0.2, 0.2); }
+ * }
+ *
+ * run(Game);
+ * ```
+ *
+ * (Without projects, paste this file above your program instead.) All names of the modules
+ * easel, easel.shapes and easel.input are here, without imports; the docs of easel apply
+ * as they are.
+ *#
+
+
+# ============================================================================================
+# easel.app
+# ============================================================================================
+
+#*
+ * easel.app: the functions that start and end scenes. Import them from `easel`.
+ *#
+
+#*
+ * Runs the app: starts the scene class and returns when all scenes are closed.
+ * Called once, at the start of the program.
+ *#
+function run(sceneClass) {
+    Runtime.getInstance().run(instantiate(sceneClass, "easel.run"));
+}
+
+#*
+ * Starts a scene on top of the running one, which is paused (`onPause`) until the new one
+ * closes. The target is a subclass of `Scene` (created now) or an `EventLoop`; the scene reads
+ * the data with `getData()`. Returns at once: the new scene runs from the next frame on.
+ *#
+function push(target, data=null) {
+    Runtime.getInstance().push(instantiate(target, "easel.push"), data);
+}
+
+#* Closes all scenes, which ends the app; then calls the callback (if given). *#
+function quit(callback=null) {
+    if callback != null then {
+        if Type(callback) != Function then throw "easel.quit: the callback must be a Function, not " + callback;
+    }
+    Runtime.getInstance().quit(callback);
+}
+
+#* A new scene of the class, or the EventLoop itself; an error otherwise (used by easel itself). *#
+function instantiate(target, caller) {
+    if Type(target) == EventLoop then return target;
+    if Type(target) != Type then throw caller + ": the argument must be a subclass of Scene or an EventLoop, not " + target;
+    var t = Type.superclass(target);
+    while t != null do {
+        if t == Scene then return target();
+        t = Type.superclass(t);
+    }
+    throw caller + ": the class must be a subclass of Scene, not " + target;
+}
+
+
+# ============================================================================================
+# easel.scene
+# ============================================================================================
+
+#*
+ * easel.scene: the class Scene, a screen of the app. Import it from `easel`.
+ *#
+
+#*
+ * A screen of the app. Subclasses override the functions they need:
+ *
+ * - `onCreate()`: once, when the scene starts: create its shapes here
+ * - `onUpdate()`: on every frame, before the shapes are drawn
+ * - `onDraw()`: on every frame, after the shapes are drawn: draw with `canvas` here
+ * - `onKeyDown(key)`, `onKeyUp(key)`: when a key is pressed (again while it is held) or released
+ * - `onMouseDown(button, x, y)`, `onMouseUp(button, x, y)`, `onMouseMove(x, y)`: mouse events
+ * - `onResize(width, height)`: when the canvas changes its size
+ * - `onPause()`: when it pushed another scene; `onResume()` when that one closed
+ * - `onClose()`: when it closed
+ *
+ * The first scene is started with `run(MyScene)`, others with `push(MyScene)`. Shapes that are
+ * created while a scene runs belong to it and are drawn on every frame, until they are removed.
+ *#
+class Scene {
+
+    private:
+    var shapes = [];
+    var background;
+    var data = null;
+    var focused = null;
+    var created = false;
+    var paused = false;
+    var closing = false;
+
+    protected:
+    #* A scene with the background color [red, green, blue] (white by default). *#
+    constructor(background_=[1, 1, 1]) {
+        background = background_;
+    }
+
+    public:
+    # ---------- overridable: the lifecycle ----------
+
+    #* Called once, when the scene starts: create its shapes here. *#
+    function onCreate() {}
+
+    #* Called on every frame, before the shapes are drawn: the logic of the scene. *#
+    function onUpdate() {}
+
+    #* Called on every frame, after the shapes are drawn: draw more with `canvas` here. *#
+    function onDraw() {}
+
+    #* Called when the scene pushed another one. *#
+    function onPause() {}
+
+    #* Called when the scene that this one pushed closed, and this one continues. *#
+    function onResume() {}
+
+    #* Called when the scene closed. *#
+    function onClose() {}
+
+    # ---------- overridable: input ----------
+
+    #*
+     * Called when a key is pressed, and again and again while it is held: the key is a character
+     * ("a", "A", "1", " ") or a name ("Enter", "Escape", "Backspace", "ArrowLeft", "Shift", "F1").
+     * The focused `TextInput` (if any) gets the key first.
+     *#
+    function onKeyDown(key) {}
+
+    #* Called when a key is released (see `onKeyDown`). *#
+    function onKeyUp(key) {}
+
+    #* Called when a mouse button ("left", "middle" or "right") is pressed at (x, y). *#
+    function onMouseDown(button, x, y) {}
+
+    #* Called when a mouse button ("left", "middle" or "right") is released at (x, y). *#
+    function onMouseUp(button, x, y) {}
+
+    #* Called when the mouse moves to (x, y). *#
+    function onMouseMove(x, y) {}
+
+    #* Called when the canvas changes its size. *#
+    function onResize(width, height) {}
+
+    # ---------- shapes ----------
+
+    #*
+     * Adds the shape, so that it is drawn (shapes are added when they are created); a shape of a
+     * `Group` leaves it.
+     *#
+    function add(shape) {
+        if shape.getParent() != null then shape.getParent().remove(shape);
+        for var s in shapes do if s == shape then return;
+        shapes.push(shape);
+    }
+
+    #* Removes the shape (if the scene has it), so that it is no longer drawn. *#
+    function remove(shape) {
+        if focused == shape then focused = null;
+        for var i in 0:shapes.size() do {
+            if shapes[i] == shape then {
+                shapes.remove(i);
+                return;
+            }
+        }
+    }
+
+    #* The shapes of the scene, in drawing order (a copy). *#
+    function getShapes() {
+        return Array(shapes);
+    }
+
+    #* The `TextInput` that gets the keys, or null. *#
+    function getFocused() {
+        return focused;
+    }
+
+    protected:
+    # ---------- for subclasses ----------
+
+    #* Closes this scene: the one below continues (or the app ends). *#
+    function close() {
+        closing = true;
+        Runtime.getInstance().endFrames();
+    }
+
+    #* Sets the background color (red, green, blue from 0 to 1). *#
+    function setBackground(r, g, b) {
+        background = [r, g, b];
+    }
+
+    #* The size of the canvas, [width, height]. *#
+    function getSize() {
+        return [canvas.width(), canvas.height()];
+    }
+
+    #* The width of the canvas. *#
+    function getWidth() {
+        return canvas.width();
+    }
+
+    #* The height of the canvas. *#
+    function getHeight() {
+        return canvas.height();
+    }
+
+    #* The data that `push` gave this scene, or null. *#
+    function getData() {
+        return data;
+    }
+
+    #* Removes all shapes. *#
+    function clear() {
+        shapes = [];
+        focused = null;
+    }
+
+    public:
+    # ---------- used by easel itself ----------
+
+    #* Removes the shape from the list of shapes, but keeps the focus (used by easel itself, see `Group.add`). *#
+    function internalDetach(shape) {
+        for var i in 0:shapes.size() do {
+            if shapes[i] == shape then {
+                shapes.remove(i);
+                return;
+            }
+        }
+    }
+
+    #* Gives the keys to the input (or to none: null; used by easel itself, see `TextInput.focus`). *#
+    function internalSetFocused(input) {
+        focused = input;
+    }
+
+    #* Sets the data of `push` (used by easel itself). *#
+    function internalSetData(data_) {
+        data = data_;
+    }
+
+    #* Whether `close` was called (used by easel itself). *#
+    function internalIsClosing() {
+        return closing;
+    }
+
+    #* Whether shapes are added to it while it runs: true (used by easel itself). *#
+    function internalDrawsShapes() {
+        return true;
+    }
+
+    #* Calls `onClose` (used by easel itself). *#
+    function internalClose() {
+        this.onClose();
+    }
+
+    #* Pauses the scene because it pushed another one (used by easel itself). *#
+    function internalPause() {
+        paused = true;
+        this.onPause();
+    }
+
+    #* Runs the frames of the scene until it closes or pushes another one (used by easel itself). *#
+    function internalRun() {
+        var runtime = Runtime.getInstance();
+        if not created then {
+            created = true;
+            this.onCreate();
+        }
+        if paused and runtime.isTop(this) then {
+            paused = false;
+            this.onResume();
+        }
+        # onCreate or onResume may have closed it or pushed another scene
+        if closing or not runtime.isTop(this) then return;
+
+        setEventHandler("timer", frame);
+        setEventHandler("canvas.keydown", keyDown);
+        setEventHandler("canvas.keyup", keyUp);
+        setEventHandler("canvas.mousedown", mouseDown);
+        setEventHandler("canvas.mouseup", mouseUp);
+        setEventHandler("canvas.mousemove", mouseMove);
+        setEventHandler("canvas.mouseout", Mouse.internalMouseOut);
+        setEventHandler("canvas.resize", resize);
+        runtime.runFrames();
+    }
+
+    private:
+    #* One frame: the logic, then the background, the shapes that are not hidden and `onDraw`. *#
+    function frame(event) {
+        this.onUpdate();
+        if closing or not Runtime.getInstance().isTop(this) then return;   # it closed or pushed a scene
+        canvas.setOpacity(1);
+        canvas.setFillColor(background[0], background[1], background[2]);
+        canvas.clear();
+        for var shape in Array(shapes) do {
+            if not shape.isHidden() then shape.draw();
+        }
+        canvas.setOpacity(1);
+        this.onDraw();
+    }
+
+    # the handlers of the canvas events: the state of the input, then the scene
+
+    function keyDown(event) {
+        Keyboard.internalKeyDown(event);
+        if focused != null then focused.internalKey(event.key);
+        this.onKeyDown(event.key);
+    }
+
+    function keyUp(event) {
+        Keyboard.internalKeyUp(event);
+        this.onKeyUp(event.key);
+    }
+
+    function mouseDown(event) {
+        Mouse.internalMouseDown(event);
+        this.onMouseDown(event.button, event.x, event.y);
+    }
+
+    function mouseUp(event) {
+        Mouse.internalMouseUp(event);
+        this.onMouseUp(event.button, event.x, event.y);
+    }
+
+    function mouseMove(event) {
+        Mouse.internalMouseMove(event);
+        this.onMouseMove(event.x, event.y);
+    }
+
+    function resize(event) {
+        this.onResize(event.width, event.height);
+    }
+}
+
+
+# ============================================================================================
+# easel.eventloop
+# ============================================================================================
+
+#*
+ * easel.eventloop: the class EventLoop, a custom event loop. Import it from `easel`.
+ *#
+
+#*
+ * A custom event loop: functions for the timer and for the events of the canvas, instead of a
+ * scene. Started with `push(loop)`, it runs until `close()` (or `quitEventMode()`); then the
+ * scene below continues.
+ *
+ * ```
+ * var loop = EventLoop();
+ * loop.addTimer(function(event) { canvas.clear(); canvas.text(100, 100, "press a key"); });
+ * loop.addKeyPressedListener(function[loop](event) { loop.close(); });
+ * push(loop);
+ * ```
+ *#
+class EventLoop {
+
+    private:
+    var table = {
+        "timer": [],
+        "canvas.keydown": [],
+        "canvas.keyup": [],
+        "canvas.mousedown": [],
+        "canvas.mouseup": [],
+        "canvas.mousemove": [],
+        "canvas.mouseout": [],
+        "canvas.resize": [],
+    };
+
+    function listen(event, listener) {
+        if Type(listener) != Function then throw "easel.EventLoop: a listener must be a Function, not " + listener;
+        table[event].push(listener);
+    }
+
+    public:
+    #* Calls the function on every frame (timer event). *#
+    function addTimer(listener) { listen("timer", listener); }
+
+    #* Calls the function when a key is pressed (canvas.keydown). *#
+    function addKeyPressedListener(listener) { listen("canvas.keydown", listener); }
+
+    #* Calls the function when a key is released (canvas.keyup). *#
+    function addKeyReleasedListener(listener) { listen("canvas.keyup", listener); }
+
+    #* Calls the function when a mouse button is pressed (canvas.mousedown). *#
+    function addMousePressedListener(listener) { listen("canvas.mousedown", listener); }
+
+    #* Calls the function when a mouse button is released (canvas.mouseup). *#
+    function addMouseReleasedListener(listener) { listen("canvas.mouseup", listener); }
+
+    #* Calls the function when the mouse moves (canvas.mousemove). *#
+    function addMouseMoveListener(listener) { listen("canvas.mousemove", listener); }
+
+    #* Calls the function when the mouse leaves the canvas (canvas.mouseout). *#
+    function addMouseOutListener(listener) { listen("canvas.mouseout", listener); }
+
+    #* Calls the function when the canvas is resized (canvas.resize). *#
+    function addResizeListener(listener) { listen("canvas.resize", listener); }
+
+    #* The listeners by event name. *#
+    function getListeners() {
+        return table;
+    }
+
+    #* Ends the loop: the scene below continues. *#
+    function close() {
+        Runtime.getInstance().endFrames();
+    }
+
+    #* Whether shapes are added to it while it runs: false (used by easel itself). *#
+    function internalDrawsShapes() {
+        return false;
+    }
+
+    #* Whether it is done once its loop ended: true (used by easel itself). *#
+    function internalIsClosing() {
+        return true;
+    }
+
+    #* Does nothing (used by easel itself). *#
+    function internalPause() {}
+
+    #* Does nothing: an event loop has no data (used by easel itself). *#
+    function internalSetData(data) {}
+
+    #* Does nothing (used by easel itself). *#
+    function internalClose() {}
+
+    #* Runs the event loop until it is closed (used by easel itself). *#
+    function internalRun() {
+        for var event in table.keys() do {
+            var listeners = table[event];
+            setEventHandler(event, function[listeners](e) { for var listener in listeners do listener(e); });
+        }
+        Runtime.getInstance().runFrames();
+    }
+}
+
+
+# ============================================================================================
+# easel.store
+# ============================================================================================
+
+#*
+ * easel.store: the class Store, values that scenes share. Import it from `easel`.
+ *#
+
+
+#* Values that scenes share, by name: `Store.store("score", 3)`, `Store.load("score", 0)`. *#
+class Store {
+
+    private:
+    static var memory = {};
+
+    constructor() {}
+
+    public:
+    #* Stores the value under the key (a String). *#
+    static function store(key, value) {
+        if Type(key) != String then throw "easel.Store.store: the key must be a String, not " + key;
+        memory[key] = value;
+    }
+
+    #* The value stored under the key, or the default if there is none. *#
+    static function load(key, default_=null) {
+        if Type(key) != String then throw "easel.Store.load: the key must be a String, not " + key;
+        if not memory.has(key) then return default_;
+        return memory[key];
+    }
+
+    #* Whether a value is stored under the key. *#
+    static function has(key) {
+        return memory.has(key);
+    }
+
+    #* Removes the value stored under the key (if there is one). *#
+    static function remove(key) {
+        if memory.has(key) then memory.remove(key);
+    }
+}
+
+
+# ============================================================================================
+# easel.input
+# ============================================================================================
+
+#*
+ * easel.input: the state of the keyboard and the mouse, for polling in `Scene.onUpdate`.
+ *
+ * ```
+ * from easel.input import Keyboard, Mouse;
+ *
+ * if Keyboard.isDown("ArrowLeft") then player.move(-5, 0);
+ * if Mouse.isDown(Mouse.LEFT) then print(Mouse.position());
+ * ```
+ *#
+
+
+#* The state of the keyboard: `Keyboard.isDown("a")`. *#
+class Keyboard {
+
+    private:
+    static var keys = {};
+
+    constructor() {}
+
+    public:
+    #* Whether the key is held down now, e.g. "a", "Enter", "Backspace", "ArrowLeft". *#
+    static function isDown(key) {
+        if not keys.has(key) then return false;
+        return keys[key];
+    }
+
+    #* Whether the key was pressed and is up again (false if it was not pressed since the scene started). *#
+    static function wasReleased(key) {
+        if not keys.has(key) then return false;
+        return not keys[key];
+    }
+
+    #* Forgets all keys (used by easel itself). *#
+    static function flush() {
+        keys = {};
+    }
+
+    #* The handler of canvas.keydown (used by easel itself). *#
+    static function internalKeyDown(event) {
+        keys[event.key] = true;
+    }
+
+    #* The handler of canvas.keyup (used by easel itself). *#
+    static function internalKeyUp(event) {
+        keys[event.key] = false;
+    }
+}
+
+
+#* The state of the mouse: `Mouse.isDown()`, `Mouse.position()`. *#
+class Mouse {
+
+    public:
+    #* the left mouse button *#
+    static var LEFT = "left";
+    #* the right mouse button *#
+    static var RIGHT = "right";
+
+    private:
+    static var buttons = {};
+    static var pos = null;
+    static var moved = false;
+    static var movedCalls = 10;
+    static var left = true;
+
+    constructor() {}
+
+    public:
+    #* Whether the button (`Mouse.LEFT` or `Mouse.RIGHT`) is held down now. *#
+    static function isDown(button="left") {
+        if not buttons.has(button) then return false;
+        return buttons[button];
+    }
+
+    #* The position [x, y] of the mouse on the canvas; [-10, -10] before it moved. *#
+    static function position() {
+        if pos == null then return [-10, -10];
+        return pos;
+    }
+
+    #* The x coordinate of the mouse (see `position`). *#
+    static function x() {
+        return Mouse.position()[0];
+    }
+
+    #* The y coordinate of the mouse (see `position`). *#
+    static function y() {
+        return Mouse.position()[1];
+    }
+
+    #* Whether the mouse moved recently (within the last 10 calls). *#
+    static function isMoving() {
+        movedCalls -= 1;
+        var m = moved;
+        if movedCalls <= 0 then {
+            moved = false;
+            movedCalls = 10;
+        }
+        return m;
+    }
+
+    #* Whether the mouse left the canvas since the last call. *#
+    static function hasLeft() {
+        var m = left;
+        left = false;
+        return m;
+    }
+
+    #* Forgets the buttons that are held down (used by easel itself). *#
+    static function flush() {
+        buttons = {};
+    }
+
+    #* The handler of canvas.mousedown (used by easel itself). *#
+    static function internalMouseDown(event) {
+        buttons[event.button] = true;
+    }
+
+    #* The handler of canvas.mouseup (used by easel itself). *#
+    static function internalMouseUp(event) {
+        buttons[event.button] = false;
+    }
+
+    #* The handler of canvas.mousemove (used by easel itself). *#
+    static function internalMouseMove(event) {
+        moved = true;
+        pos = [event.x, event.y];
+    }
+
+    #* The handler of canvas.mouseout (used by easel itself). *#
+    static function internalMouseOut(event) {
+        left = true;
+    }
+}
+
+
+# ============================================================================================
+# easel.shapes
+# ============================================================================================
+
+#*
+ * easel.shapes: what scenes draw. A shape that is created while a scene runs (in `onCreate` or
+ * `onUpdate`) is added to it and drawn on every frame, until `Scene.remove` or `Scene.clear`.
+ * A `Group` holds shapes whose positions are relative to it.
+ *
+ * ```
+ * from easel.shapes import Circle, Rectangle;
+ *
+ * var ball = Circle(100, 100, 20, 0.9, 0.2, 0.2);   # red
+ * var wall = Rectangle(300, 0, 20, 600);
+ * if ball.collides(wall) then ball.move(-5, 0);
+ * ```
+ *
+ * Colors are red, green and blue (and alpha) from 0 to 1, as for `canvas`.
+ *#
+
+#* A shape on the canvas, at a position [x, y], with a color and an opacity. *#
+class Shape {
+
+    protected:
+    var pos;
+    var rgb;
+    var hidden = false;
+    var opacity = 1;
+    var scene;           # the scene it was created in, or null
+    var parent = null;   # the group that holds it, or null
+
+    #* A shape at (x, y) with the color (red, green, blue from 0 to 1). *#
+    constructor(x, y, r=0, g=0, b=0) {
+        pos = [x, y];
+        rgb = [r, g, b, 1];
+        scene = Runtime.getInstance().current();
+        if scene != null then scene.add(this);
+    }
+
+    public:
+    #* Moves the shape by (dx, dy). *#
+    function move(dx, dy) {
+        pos = [pos[0] + dx, pos[1] + dy];
+    }
+
+    #* Moves the shape to (x, y). *#
+    function setPosition(x, y) {
+        pos = [x, y];
+    }
+
+    #* Moves the shape to the x coordinate. *#
+    function setX(x) {
+        pos = [x, pos[1]];
+    }
+
+    #* Moves the shape to the y coordinate. *#
+    function setY(y) {
+        pos = [pos[0], y];
+    }
+
+    #* The position [x, y] (the top left corner of rectangles, images and texts, the center of circles). *#
+    function getPosition() {
+        return Array(pos);
+    }
+
+    #*
+     * The position on the canvas: the position of a shape in a group is relative to the group,
+     * `getPosition` gives that, `getWorldPosition` adds the positions of the groups.
+     *#
+    function getWorldPosition() {
+        var o = internalOffset();
+        var p = this.getPosition();
+        return [o[0] + p[0], o[1] + p[1]];
+    }
+
+    #* The group that holds the shape, or null. *#
+    function getParent() {
+        return parent;
+    }
+
+    #* The x coordinate of the position. *#
+    function getX() {
+        return this.getPosition()[0];
+    }
+
+    #* The y coordinate of the position. *#
+    function getY() {
+        return this.getPosition()[1];
+    }
+
+    #* Sets the color (red, green, blue, alpha from 0 to 1). *#
+    function setColor(r, g, b, alpha=1) {
+        rgb = [r, g, b, alpha];
+    }
+
+    #* The color [red, green, blue, alpha]. *#
+    function getColor() {
+        return Array(rgb);
+    }
+
+    #* Hides the shape (true) or shows it again (false). *#
+    function setHidden(hidden_) {
+        hidden = hidden_;
+    }
+
+    #* Whether the shape is hidden. *#
+    function isHidden() {
+        return hidden;
+    }
+
+    #* Sets the opacity, from 0 (invisible) to 1. *#
+    function setOpacity(value) {
+        opacity = value;
+    }
+
+    #* The opacity, from 0 to 1. *#
+    function getOpacity() {
+        return opacity;
+    }
+
+    #*
+     * The bounding box [x, y, width, height] that collisions are tested with (relative to the
+     * group of the shape, if it is in one), or null if the shape has none (a Text: its size is not
+     * known). Custom shapes override it.
+     *#
+    function getBounds() {
+        return null;
+    }
+
+    #* The bounding box on the canvas (see `getBounds` and `getWorldPosition`), or null. *#
+    function getWorldBounds() {
+        var b = this.getBounds();
+        if b == null then return null;
+        var o = internalOffset();
+        return [o[0] + b[0], o[1] + b[1], b[2], b[3]];
+    }
+
+    #* Whether the point [x, y] of the canvas is in the shape. *#
+    function contains(point) {
+        var o = internalOffset();
+        return this.containsLocal([point[0] - o[0], point[1] - o[1]]);
+    }
+
+    #*
+     * Whether the point [x, y], relative to the group of the shape (if it is in one), is in the
+     * shape: in its bounds, unless a kind of shape overrides it (a circle tests exactly).
+     *#
+    function containsLocal(point) {
+        var b = this.getBounds();
+        if b == null then return false;
+        return b[0] <= point[0] and point[0] <= b[0] + b[2] and b[1] <= point[1] and point[1] <= b[1] + b[3];
+    }
+
+    #* Whether the mouse is over the shape. *#
+    function isHovered() {
+        return this.contains(Mouse.position());
+    }
+
+    #* Whether the shape overlaps the other one (circles exactly, other shapes by their bounds). *#
+    function collides(other) {
+        return Shape.overlap(this, other);
+    }
+
+    #* Draws the shape (called by its scene on every frame; every kind of shape overrides it). *#
+    function draw() {
+        throw "easel.shapes.Shape: " + Type(this) + " does not override draw";
+    }
+
+    # ---------- used by easel itself ----------
+
+    #* Where the coordinates of the shape start on the canvas: the origin of its group (used by easel itself). *#
+    function internalOffset() {
+        if parent == null then return [0, 0];
+        return parent.internalChildOrigin();
+    }
+
+    #* Sets the group that holds the shape (used by easel itself, see `Group.add`). *#
+    function internalSetParent(group) {
+        parent = group;
+    }
+
+    #* Takes the shape out of its group or its scene (used by easel itself, see `Group.add`). *#
+    function internalDetach() {
+        if parent != null then parent.remove(this);
+        else if scene != null then scene.internalDetach(this);
+    }
+
+    #* Whether the shape is a Group (used by easel itself). *#
+    function internalIsGroup() {
+        return false;
+    }
+
+    #* Whether the shapes overlap, on the canvas (used by easel itself). *#
+    static function overlap(a, b) {
+        if a.internalIsGroup() then {
+            for var child in a.getShapes() do if Shape.overlap(child, b) then return true;
+            return false;
+        }
+        if b.internalIsGroup() then return Shape.overlap(b, a);
+        if Type(a) == Circle and Type(b) == Circle then {
+            var pa = a.getWorldPosition();
+            var pb = b.getWorldPosition();
+            return (pa[0] - pb[0]) ^ 2 + (pa[1] - pb[1]) ^ 2 <= (a.getRadius() + b.getRadius()) ^ 2;
+        }
+        if Type(b) == Circle then return Shape.overlap(b, a);
+        var bb = b.getWorldBounds();
+        if bb == null then return false;
+        if Type(a) == Circle then {
+            # the point of the box that is closest to the center of the circle
+            var c = a.getWorldPosition();
+            var x = Shape.clamp(c[0], bb[0], bb[0] + bb[2]);
+            var y = Shape.clamp(c[1], bb[1], bb[1] + bb[3]);
+            return (c[0] - x) ^ 2 + (c[1] - y) ^ 2 <= a.getRadius() ^ 2;
+        }
+        var ba = a.getWorldBounds();
+        if ba == null then return false;
+        return ba[0] <= bb[0] + bb[2] and bb[0] <= ba[0] + ba[2] and ba[1] <= bb[1] + bb[3] and bb[1] <= ba[1] + ba[3];
+    }
+
+    #* The value, limited to [low, high] (used by easel itself). *#
+    static function clamp(value, low, high) {
+        if value < low then return low;
+        if value > high then return high;
+        return value;
+    }
+}
+
+
+#* A filled circle around its position. *#
+class Circle : Shape {
+
+    private:
+    var radius;
+
+    public:
+    #* A circle around (x, y) with the radius and the color (red, green, blue from 0 to 1). *#
+    constructor(x, y, radius_, r=0, g=0, b=0) : super(x, y, r, g, b) {
+        radius = radius_;
+    }
+
+    #* The radius. *#
+    function getRadius() {
+        return radius;
+    }
+
+    #* Sets the radius. *#
+    function setRadius(radius_) {
+        radius = radius_;
+    }
+
+    #* The square around the circle, [x, y, width, height]. *#
+    function getBounds() {
+        return [pos[0] - radius, pos[1] - radius, 2 * radius, 2 * radius];
+    }
+
+    #* Whether the point [x, y] (relative to its group, if it is in one) is in the circle. *#
+    function containsLocal(point) {
+        return (point[0] - pos[0]) ^ 2 + (point[1] - pos[1]) ^ 2 <= radius ^ 2;
+    }
+
+    function draw() {
+        canvas.setFillColor(rgb[0], rgb[1], rgb[2], rgb[3]);
+        canvas.setOpacity(opacity);
+        canvas.fillCircle(pos[0], pos[1], radius);
+    }
+}
+
+
+#* A filled rectangle; its position is the top left corner. *#
+class Rectangle : Shape {
+
+    private:
+    var w;
+    var h;
+
+    public:
+    #* A rectangle at (x, y) with the size and the color (red, green, blue from 0 to 1). *#
+    constructor(x, y, width, height, r=0, g=0, b=0) : super(x, y, r, g, b) {
+        w = width;
+        h = height;
+    }
+
+    #* Sets the size. *#
+    function setSize(width, height) {
+        w = width;
+        h = height;
+    }
+
+    #* The size [width, height]. *#
+    function getSize() {
+        return [w, h];
+    }
+
+    #* The width. *#
+    function getWidth() {
+        return w;
+    }
+
+    #* The height. *#
+    function getHeight() {
+        return h;
+    }
+
+    #* The rectangle, [x, y, width, height]. *#
+    function getBounds() {
+        return [pos[0], pos[1], w, h];
+    }
+
+    function draw() {
+        canvas.setFillColor(rgb[0], rgb[1], rgb[2], rgb[3]);
+        canvas.setOpacity(opacity);
+        canvas.fillRect(pos[0], pos[1], w, h);
+    }
+}
+
+
+#* A text at its position. Its size is not known, so it does not collide (`getBounds` is null). *#
+class Text : Shape {
+
+    public:
+    #* the text starts at its position *#
+    static var ALIGNMENT_LEFT = "left";
+    #* the text ends at its position *#
+    static var ALIGNMENT_RIGHT = "right";
+    #* the text is centered on its position *#
+    static var ALIGNMENT_CENTER = "center";
+
+    private:
+    var txt;
+    var font = "Helvetica";
+    var size = 16;
+    var alignment = "left";
+
+    public:
+    #* The text at (x, y) with the color (red, green, blue from 0 to 1). *#
+    constructor(x, y, text, r=0, g=0, b=0) : super(x, y, r, g, b) {
+        txt = "" + text;
+    }
+
+    #* The number of characters. *#
+    function length() {
+        return txt.size();
+    }
+
+    #* The text. *#
+    function getText() {
+        return txt;
+    }
+
+    #* Sets the text (anything is converted to a String). *#
+    function setText(text) {
+        txt = "" + text;
+    }
+
+    #* Sets the font size. *#
+    function setSize(size_) {
+        size = size_;
+    }
+
+    #* The font size. *#
+    function getSize() {
+        return size;
+    }
+
+    #* Sets the font, e.g. "Helvetica" or "Courier". *#
+    function setFont(font_) {
+        font = font_;
+    }
+
+    #* The font. *#
+    function getFont() {
+        return font;
+    }
+
+    #* Sets the alignment: `Text.ALIGNMENT_LEFT`, `ALIGNMENT_CENTER` or `ALIGNMENT_RIGHT`. *#
+    function setAlignment(alignment_) {
+        if alignment_ != "left" and alignment_ != "center" and alignment_ != "right" then
+            throw "easel.shapes.Text.setAlignment: the alignment must be \"left\", \"center\" or \"right\", not " + alignment_;
+        alignment = alignment_;
+    }
+
+    #* The alignment. *#
+    function getAlignment() {
+        return alignment;
+    }
+
+    function draw() {
+        canvas.setFillColor(rgb[0], rgb[1], rgb[2], rgb[3]);
+        canvas.setOpacity(opacity);
+        canvas.setFont(font, size);
+        canvas.setTextAlign(alignment);
+        canvas.text(pos[0], pos[1], txt);
+    }
+}
+
+
+#*
+ * A filled polygon. Its first corner is its position (the alignment point); `add` adds corners
+ * relative to it, so moving the polygon moves all corners.
+ *
+ * ```
+ * var spike = Polygon(100, 300);   # the bottom left corner
+ * spike.add(30, 0);
+ * spike.add(15, -40);
+ * ```
+ *#
+class Polygon : Shape {
+
+    private:
+    var corners = [[0, 0]];   # relative to the alignment point
+
+    public:
+    #* A polygon with its first corner at (x, y) and the color (red, green, blue from 0 to 1). *#
+    constructor(x, y, r=0, g=0, b=0) : super(x, y, r, g, b) {}
+
+    #* Adds a corner at (dx, dy) from the alignment point. *#
+    function add(dx, dy) {
+        corners.push([dx, dy]);
+    }
+
+    #* The corners on the canvas, [[x, y], ...]. *#
+    function getCorners() {
+        var result = [];
+        for var c in corners do result.push([pos[0] + c[0], pos[1] + c[1]]);
+        return result;
+    }
+
+    #* The alignment point [x, y] (the first corner); `setPosition` moves it. *#
+    function getAlignmentPoint() {
+        return Array(pos);
+    }
+
+    #* The top left corner [x, y] of the bounds (not the alignment point). *#
+    function getPosition() {
+        var b = this.getBounds();
+        return [b[0], b[1]];
+    }
+
+    #* The size [width, height] of the bounds. *#
+    function getSize() {
+        var b = this.getBounds();
+        return [b[2], b[3]];
+    }
+
+    #* The smallest rectangle around the corners, [x, y, width, height]. *#
+    function getBounds() {
+        var minX = 0;
+        var maxX = 0;
+        var minY = 0;
+        var maxY = 0;
+        for var c in corners do {
+            if c[0] < minX then minX = c[0];
+            if c[0] > maxX then maxX = c[0];
+            if c[1] < minY then minY = c[1];
+            if c[1] > maxY then maxY = c[1];
+        }
+        return [pos[0] + minX, pos[1] + minY, maxX - minX, maxY - minY];
+    }
+
+    function draw() {
+        canvas.setFillColor(rgb[0], rgb[1], rgb[2], rgb[3]);
+        canvas.setOpacity(opacity);
+        canvas.fillArea(this.getCorners());
+    }
+}
+
+
+#* An image (a data URI, as for `canvas.Bitmap`); its position is the top left corner. *#
+class Image : Shape {
+
+    private:
+    var bitmap;
+    var source;
+    var height;
+
+    public:
+    #* The image at (x, y), scaled to the height (its own height if null). *#
+    constructor(x, y, source_, height_=null) : super(x, y) {
+        source = source_;
+        height = height_;
+        bitmap = canvas.Bitmap(source, height);
+    }
+
+    #* Shows another image (at the same height). *#
+    function setSource(source_) {
+        source = source_;
+        bitmap = canvas.Bitmap(source, height);
+    }
+
+    #* The image (a data URI). *#
+    function getSource() {
+        return source;
+    }
+
+    #* Scales the image to the height. *#
+    function setHeight(height_) {
+        height = height_;
+        bitmap = canvas.Bitmap(source, height);
+    }
+
+    #* The size [width, height]. *#
+    function getSize() {
+        return [bitmap.width(), bitmap.height()];
+    }
+
+    #* The width. *#
+    function getWidth() {
+        return bitmap.width();
+    }
+
+    #* The height. *#
+    function getHeight() {
+        return bitmap.height();
+    }
+
+    #* The image, [x, y, width, height]. *#
+    function getBounds() {
+        return [pos[0], pos[1], bitmap.width(), bitmap.height()];
+    }
+
+    function draw() {
+        canvas.setOpacity(opacity);
+        canvas.paintImage(pos[0], pos[1], bitmap);
+    }
+}
+
+
+#*
+ * A group of shapes, which moves, hides and fades them together: the positions of its shapes are
+ * relative to the position of the group. A subclass of Group is a reusable component:
+ *
+ * ```
+ * class Button : Group {
+ *     public:
+ *     constructor(x, y, label) : super(x, y) {
+ *         add(Rectangle(0, 0, 200, 50, 0.2, 0.5, 0.2));
+ *         add(Text(100, 15, label, 1, 1, 1)).setAlignment(Text.ALIGNMENT_CENTER);
+ *     }
+ * }
+ * ```
+ *
+ * A group does not clip its shapes: a shape that sticks out of it is drawn whole.
+ *#
+class Group : Shape {
+
+    private:
+    var children = [];
+
+    public:
+    #* An empty group at (x, y). *#
+    constructor(x, y) : super(x, y) {}
+
+    #*
+     * Adds the shape to the group (it is drawn last) and returns it. The shape leaves the scene or
+     * the group it was in; its position is relative to the group from now on.
+     *#
+    function add(shape) {
+        var g = this;
+        while g != null do {
+            if g == shape then throw "easel.shapes.Group.add: a group can not contain itself";
+            g = g.getParent();
+        }
+        shape.internalDetach();
+        children.push(shape);
+        shape.internalSetParent(this);
+        return shape;
+    }
+
+    #* Removes the shape from the group (if it has it), so that it is no longer drawn. *#
+    function remove(shape) {
+        for var i in 0:children.size() do {
+            if children[i] == shape then {
+                children.remove(i);
+                shape.internalSetParent(null);
+                return;
+            }
+        }
+    }
+
+    #* Removes all shapes. *#
+    function clear() {
+        for var child in children do child.internalSetParent(null);
+        children = [];
+    }
+
+    #* The shapes of the group, in drawing order (a copy). *#
+    function getShapes() {
+        return Array(children);
+    }
+
+    #* The smallest rectangle around the bounds of its shapes, [x, y, width, height], or null if none has bounds. *#
+    function getBounds() {
+        var result = null;
+        for var child in children do {
+            var b = child.getBounds();
+            if b != null then {
+                if result == null then result = [b[0], b[1], b[0] + b[2], b[1] + b[3]];
+                else {
+                    if b[0] < result[0] then result[0] = b[0];
+                    if b[1] < result[1] then result[1] = b[1];
+                    if b[0] + b[2] > result[2] then result[2] = b[0] + b[2];
+                    if b[1] + b[3] > result[3] then result[3] = b[1] + b[3];
+                }
+            }
+        }
+        if result == null then return null;
+        return [pos[0] + result[0], pos[1] + result[1], result[2] - result[0], result[3] - result[1]];
+    }
+
+    #* The size [width, height] of the bounds ([0, 0] if there are none). *#
+    function getSize() {
+        var b = this.getBounds();
+        if b == null then return [0, 0];
+        return [b[2], b[3]];
+    }
+
+    #* Whether the point [x, y] (relative to the group's own group, if any) is in one of its shapes. *#
+    function containsLocal(point) {
+        var local = [point[0] - pos[0], point[1] - pos[1]];
+        for var child in children do if child.containsLocal(local) then return true;
+        return false;
+    }
+
+    #* Draws the shapes that are not hidden, moved by the position and faded by the opacity of the group. *#
+    function draw() {
+        canvas.shift(pos[0], pos[1]);
+        for var child in Array(children) do {
+            if not child.isHidden() then {
+                var o = child.getOpacity();
+                child.setOpacity(o * opacity);
+                child.draw();
+                child.setOpacity(o);
+            }
+        }
+        canvas.shift(-pos[0], -pos[1]);
+    }
+
+    #* Where the coordinates of its shapes start on the canvas (used by easel itself). *#
+    function internalChildOrigin() {
+        var o = internalOffset();
+        return [o[0] + pos[0], o[1] + pos[1]];
+    }
+
+    #* true (used by easel itself). *#
+    function internalIsGroup() {
+        return true;
+    }
+}
+
+
+#*
+ * A text that the user types into. It gets the keys while it is focused: the first input of a
+ * scene is focused when it is created, `focus()` focuses another one. Every character can be
+ * typed, Backspace removes the last one and Enter starts a new line (if the input has more than
+ * one line); keys pressed with Control, Alt or Meta are not typed. With `setMasked(true)` it shows
+ * stars, as for a password.
+ *
+ * ```
+ * var name = TextInput(100, 100, "", 20);   # one line of at most 20 characters
+ * ...
+ * function onKeyDown(key) {
+ *     if key == "Enter" then Store.store("name", name.getInput());
+ * }
+ * ```
+ *#
+class TextInput : Text {
+
+    private:
+    var maxLineLength;
+    var maxLines;
+    var lines = [""];
+    var masked = false;
+
+    public:
+    #*
+     * An input at (x, y) that starts with the text, with at most `maxLineLength` characters per
+     * line and at most `maxLines` lines (null: no limit), and the color (red, green, blue from 0 to 1).
+     *#
+    constructor(x, y, text="", maxLineLength_=null, maxLines_=1, r=0, g=0, b=0) : super(x, y, text, r, g, b) {
+        maxLineLength = maxLineLength_;
+        maxLines = maxLines_;
+        for var c in ("" + text).split("") do type(c);
+        show();
+        if scene != null then {
+            if scene.getFocused() == null then scene.internalSetFocused(this);
+        }
+    }
+
+    #* The input, its lines separated by "\n". *#
+    function getInput() {
+        return String.join(lines, "\n");
+    }
+
+    #* Replaces the input (it is cut to the limits of the input). *#
+    function setInput(text) {
+        lines = [""];
+        for var c in ("" + text).split("") do type(c);
+        show();
+    }
+
+    #* Shows a star for every character (true), or the input (false). *#
+    function setMasked(masked_) {
+        masked = masked_;
+        show();
+    }
+
+    #* Whether it shows stars. *#
+    function isMasked() {
+        return masked;
+    }
+
+    #* Makes this the input of its scene that gets the keys. *#
+    function focus() {
+        if scene == null then throw "easel.shapes.TextInput.focus: the input belongs to no scene (create it while a scene runs)";
+        scene.internalSetFocused(this);
+    }
+
+    #* Whether this input gets the keys. *#
+    function isFocused() {
+        if scene == null then return false;
+        return scene.getFocused() == this;
+    }
+
+    #* Types the key, a key of `Scene.onKeyDown` (used by easel itself). *#
+    function internalKey(key) {
+        if Keyboard.isDown("Control") or Keyboard.isDown("Alt") or Keyboard.isDown("Meta") then return;
+        if key == "Backspace" or key == "Enter" or key.size() == 1 then {
+            if key == "Enter" then type("\n");
+            else type(key);
+            show();
+        }
+    }
+
+    #* Whether the count is below the limit (null: no limit; used by easel itself). *#
+    static function below(count, limit) {
+        if limit == null then return true;
+        return count < limit;
+    }
+
+    private:
+    function type(key) {
+        var last = lines[lines.size() - 1];
+        if key == "Backspace" then {
+            if last.size() != 0 then lines[lines.size() - 1] = last[0:last.size() - 1];
+            else if lines.size() > 1 then lines.pop();
+        }
+        else if key == "\n" then {
+            if TextInput.below(lines.size(), maxLines) then lines.push("");
+        }
+        else if TextInput.below(last.size(), maxLineLength) then lines[lines.size() - 1] = last + key;
+        else if TextInput.below(lines.size(), maxLines) then lines.push(key);
+    }
+
+    function show() {
+        if masked then {
+            var shown = [];
+            for var line in lines do {
+                var stars = "";
+                for var i in 0:line.size() do stars += "*";
+                shown.push(stars);
+            }
+            setText(String.join(shown, "\n"));
+        }
+        else setText(String.join(lines, "\n"));
+    }
+}
+
+
+# ============================================================================================
+# easel.runtime
+# ============================================================================================
+
+#*
+ * easel.runtime: the stack of scenes and the loop that runs them. Used by easel itself: apps use
+ * `run`, `push`, `quit` and `Scene.close` from the module `easel`.
+ *
+ * The stack holds scenes and event loops. Both have the functions that the runtime calls:
+ * `internalRun`, `internalPause`, `internalSetData`, `internalIsClosing`, `internalClose` and
+ * `internalDrawsShapes`. (The runtime does not import them: Tscript modules must not import
+ * each other in a circle.)
+ *#
+
+#* The stack of scenes and the loop that runs them, one per program (used by easel itself). *#
+class Runtime {
+
+    private:
+    static var instance = null;
+
+    var stack = [];            # the scenes and event loops; the running one on top
+    var running = null;        # the scene whose frames run now
+    var inEventMode = false;
+    var quitting = false;
+    var quitCallback = null;
+
+    constructor() {}
+
+    public:
+    #* The one runtime. *#
+    static function getInstance() {
+        if instance == null then instance = Runtime();
+        return instance;
+    }
+
+    #* Whether an app is running. *#
+    function isRunning() {
+        return stack.size() != 0;
+    }
+
+    #* The scene whose frames run now (new shapes are added to it), or null. *#
+    function current() {
+        return running;
+    }
+
+    #* Whether the scene (or event loop) is the top of the stack. *#
+    function isTop(scene) {
+        if stack.size() == 0 then return false;   # (and, or do not short-circuit)
+        return stack[stack.size() - 1] == scene;
+    }
+
+    #* Runs the app from its first scene until all scenes are closed; returns then. *#
+    function run(scene) {
+        if isRunning() then throw "easel.run: the app is running already (run it once, at the start)";
+        stack.push(scene);
+        while stack.size() != 0 do {
+            var top = stack[stack.size() - 1];
+            if top.internalDrawsShapes() then running = top;
+            top.internalRun();
+            running = null;
+            if not quitting and top.internalIsClosing() and isTop(top) then {
+                stack.pop();
+                top.internalClose();
+            }
+            # else: it pushed another scene, which is on top now
+            Keyboard.flush();   # a key or click belongs to the scene that saw it
+            Mouse.flush();
+            if quitting then {
+                while stack.size() != 0 do stack.pop().internalClose();
+            }
+        }
+        if quitting then {
+            var callback = quitCallback;
+            quitting = false;
+            quitCallback = null;
+            if callback != null then callback();
+        }
+    }
+
+    #* Starts the scene (or event loop) on top of the running one, which is paused: its frame ends. *#
+    function push(scene, data) {
+        if not isRunning() then throw "easel.push: no app is running: start it with run";
+        stack[stack.size() - 1].internalPause();
+        scene.internalSetData(data);
+        stack.push(scene);
+        endFrames();
+    }
+
+    #* Closes all scenes; then calls the callback (if not null). *#
+    function quit(callback) {
+        quitting = true;
+        quitCallback = callback;
+        endFrames();
+    }
+
+    #* Runs the event loop until `endFrames`. *#
+    function runFrames() {
+        inEventMode = true;
+        enterEventMode();
+        inEventMode = false;
+    }
+
+    #* Ends the event loop of `runFrames`, if it runs. *#
+    function endFrames() {
+        if inEventMode then quitEventMode();
+    }
+}
