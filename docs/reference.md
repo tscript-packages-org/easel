@@ -124,7 +124,7 @@ Both forget the held keys and buttons when the scene on top changes.
 ## easel.shapes
 
 ```
-from easel.shapes import Shape, Circle, Rectangle, Text, Polygon, Image, TextInput;
+from easel.shapes import Shape, Circle, Rectangle, Text, Polygon, Image, Group, TextInput;
 ```
 
 ### Shape
@@ -137,14 +137,18 @@ to the running scene. Protected fields for subclasses: `pos` (`[x, y]`), `rgb` (
 |---|---|
 | `move(dx, dy)` | Moves the shape by (dx, dy). |
 | `setPosition(x, y)`, `setX(x)`, `setY(y)` | Moves the shape to the position. |
-| `getPosition()`, `getX()`, `getY()` | The position. |
+| `getPosition()`, `getX()`, `getY()` | The position (relative to its group, if it is in one). |
+| `getWorldPosition()` | The position on the canvas. |
+| `getParent()` | The group the shape is in, or `null`. |
 | `setColor(r, g, b, alpha=1)`, `getColor()` | The color `[r, g, b, alpha]`. |
 | `setOpacity(value)`, `getOpacity()` | The opacity, from 0 (invisible) to 1. |
 | `setHidden(hidden)`, `isHidden()` | Hides the shape or shows it again. |
 | `getBounds()` | The rectangle `[x, y, width, height]` around the shape, or `null`. Override it in custom shapes. |
-| `contains(point)` | Whether the point `[x, y]` is in the shape. |
+| `getWorldBounds()` | The bounds on the canvas. |
+| `contains(point)` | Whether the point `[x, y]` of the canvas is in the shape. |
+| `containsLocal(point)` | Whether the point, in the coordinates of the position, is in the shape: by the bounds. `contains` calls it; override it in custom shapes for an exact test. |
 | `isHovered()` | Whether the mouse is over the shape. |
-| `collides(other)` | Whether the shapes overlap: exact for circles and rectangles, by the bounds otherwise. |
+| `collides(other)` | Whether the shapes overlap on the canvas: exact for circles and rectangles, by the bounds otherwise; a group by its shapes. |
 | `draw()` | Draws the shape; the scene calls it on every frame. Override it in custom shapes. |
 
 ### Circle
@@ -198,6 +202,19 @@ corner at (x, y), scaled to the height (its own if `null`).
 | `getSource()`, `setSource(source)` | The image. |
 | `setHeight(height)` | Scales the image to the height. |
 | `getSize()`, `getWidth()`, `getHeight()` | The size. |
+
+### Group
+
+`Group(x, y)`: an empty group at (x, y), which moves, hides and fades its shapes together. Their
+positions are relative to the group's. It does not clip or rotate them.
+
+| Function | Description |
+|---|---|
+| `add(shape)` | Adds the shape (drawn last) and returns it; it leaves its scene or group. Throws if the shape is the group or contains it. |
+| `remove(shape)` | Removes the shape from the group. |
+| `clear()` | Removes all shapes. |
+| `getShapes()` | The shapes in drawing order (a copy). |
+| `getBounds()`, `getSize()` | The rectangle around the bounds of its shapes (`null` if none has bounds) and its size (`[0, 0]` then). |
 
 ### TextInput
 

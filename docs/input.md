@@ -118,7 +118,8 @@ class Menu : Scene {
 }
 ```
 
-`shape.isHovered()` is `shape.contains(Mouse.position())`.
+`shape.isHovered()` is `shape.contains(Mouse.position())`. A button that is used more than once is
+best a [group](shapes.md#groups) of its rectangle and label, which `contains` treats as one shape.
 
 ## Text input
 

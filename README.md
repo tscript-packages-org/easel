@@ -68,7 +68,7 @@ with a text input, and a scene that draws with `canvas`. Run `tscript run` in th
 | Module | Contents |
 |---|---|
 | `easel` | `Scene`, `run`, `push`, `quit`, `Store`, `EventLoop` |
-| `easel.shapes` | `Shape`, `Circle`, `Rectangle`, `Text`, `Polygon`, `Image`, `TextInput` |
+| `easel.shapes` | `Shape`, `Circle`, `Rectangle`, `Text`, `Polygon`, `Image`, `Group`, `TextInput` |
 | `easel.input` | `Keyboard`, `Mouse` |
 
 ## License

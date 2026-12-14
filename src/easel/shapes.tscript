@@ -1,6 +1,7 @@
 #*
  * easel.shapes: what scenes draw. A shape that is created while a scene runs (in `onCreate` or
  * `onUpdate`) is added to it and drawn on every frame, until `Scene.remove` or `Scene.clear`.
+ * A `Group` holds shapes whose positions are relative to it.
  *
  * ```
  * from easel.shapes import Circle, Rectangle;
@@ -25,7 +26,8 @@ class Shape {
     var rgb;
     var hidden = false;
     var opacity = 1;
-    var scene;   # the scene that draws it, or null
+    var scene;           # the scene it was created in, or null
+    var parent = null;   # the group that holds it, or null
 
     #* A shape at (x, y) with the color (red, green, blue from 0 to 1). *#
     constructor(x, y, r=0, g=0, b=0) {
@@ -59,6 +61,21 @@ class Shape {
     #* The position [x, y] (the top left corner of rectangles, images and texts, the center of circles). *#
     function getPosition() {
         return Array(pos);
+    }
+
+    #*
+     * The position on the canvas: the position of a shape in a group is relative to the group,
+     * `getPosition` gives that, `getWorldPosition` adds the positions of the groups.
+     *#
+    function getWorldPosition() {
+        var o = internalOffset();
+        var p = this.getPosition();
+        return [o[0] + p[0], o[1] + p[1]];
+    }
+
+    #* The group that holds the shape, or null. *#
+    function getParent() {
+        return parent;
     }
 
     #* The x coordinate of the position. *#
@@ -102,15 +119,33 @@ class Shape {
     }
 
     #*
-     * The bounding box [x, y, width, height] that collisions are tested with, or null if the
-     * shape has none (a Text: its size is not known).
+     * The bounding box [x, y, width, height] that collisions are tested with (relative to the
+     * group of the shape, if it is in one), or null if the shape has none (a Text: its size is not
+     * known). Custom shapes override it.
      *#
     function getBounds() {
         return null;
     }
 
-    #* Whether the point [x, y] is in the shape. *#
+    #* The bounding box on the canvas (see `getBounds` and `getWorldPosition`), or null. *#
+    function getWorldBounds() {
+        var b = this.getBounds();
+        if b == null then return null;
+        var o = internalOffset();
+        return [o[0] + b[0], o[1] + b[1], b[2], b[3]];
+    }
+
+    #* Whether the point [x, y] of the canvas is in the shape. *#
     function contains(point) {
+        var o = internalOffset();
+        return this.containsLocal([point[0] - o[0], point[1] - o[1]]);
+    }
+
+    #*
+     * Whether the point [x, y], relative to the group of the shape (if it is in one), is in the
+     * shape: in its bounds, unless a kind of shape overrides it (a circle tests exactly).
+     *#
+    function containsLocal(point) {
         var b = this.getBounds();
         if b == null then return false;
         return b[0] <= point[0] and point[0] <= b[0] + b[2] and b[1] <= point[1] and point[1] <= b[1] + b[3];
@@ -131,24 +166,53 @@ class Shape {
         throw "easel.shapes.Shape: " + Type(this) + " does not override draw";
     }
 
-    #* Whether the shapes overlap (used by easel itself). *#
+    # ---------- used by easel itself ----------
+
+    #* Where the coordinates of the shape start on the canvas: the origin of its group (used by easel itself). *#
+    function internalOffset() {
+        if parent == null then return [0, 0];
+        return parent.internalChildOrigin();
+    }
+
+    #* Sets the group that holds the shape (used by easel itself, see `Group.add`). *#
+    function internalSetParent(group) {
+        parent = group;
+    }
+
+    #* Takes the shape out of its group or its scene (used by easel itself, see `Group.add`). *#
+    function internalDetach() {
+        if parent != null then parent.remove(this);
+        else if scene != null then scene.internalDetach(this);
+    }
+
+    #* Whether the shape is a Group (used by easel itself). *#
+    function internalIsGroup() {
+        return false;
+    }
+
+    #* Whether the shapes overlap, on the canvas (used by easel itself). *#
     static function overlap(a, b) {
+        if a.internalIsGroup() then {
+            for var child in a.getShapes() do if Shape.overlap(child, b) then return true;
+            return false;
+        }
+        if b.internalIsGroup() then return Shape.overlap(b, a);
         if Type(a) == Circle and Type(b) == Circle then {
-            var pa = a.getPosition();
-            var pb = b.getPosition();
+            var pa = a.getWorldPosition();
+            var pb = b.getWorldPosition();
             return (pa[0] - pb[0]) ^ 2 + (pa[1] - pb[1]) ^ 2 <= (a.getRadius() + b.getRadius()) ^ 2;
         }
         if Type(b) == Circle then return Shape.overlap(b, a);
-        var bb = b.getBounds();
+        var bb = b.getWorldBounds();
         if bb == null then return false;
         if Type(a) == Circle then {
             # the point of the box that is closest to the center of the circle
-            var c = a.getPosition();
+            var c = a.getWorldPosition();
             var x = Shape.clamp(c[0], bb[0], bb[0] + bb[2]);
             var y = Shape.clamp(c[1], bb[1], bb[1] + bb[3]);
             return (c[0] - x) ^ 2 + (c[1] - y) ^ 2 <= a.getRadius() ^ 2;
         }
-        var ba = a.getBounds();
+        var ba = a.getWorldBounds();
         if ba == null then return false;
         return ba[0] <= bb[0] + bb[2] and bb[0] <= ba[0] + ba[2] and ba[1] <= bb[1] + bb[3] and bb[1] <= ba[1] + ba[3];
     }
@@ -189,8 +253,8 @@ class Circle : Shape {
         return [pos[0] - radius, pos[1] - radius, 2 * radius, 2 * radius];
     }
 
-    #* Whether the point [x, y] is in the circle. *#
-    function contains(point) {
+    #* Whether the point [x, y] (relative to its group, if it is in one) is in the circle. *#
+    function containsLocal(point) {
         return (point[0] - pos[0]) ^ 2 + (point[1] - pos[1]) ^ 2 <= radius ^ 2;
     }
 
@@ -457,6 +521,129 @@ class Image : Shape {
     function draw() {
         canvas.setOpacity(opacity);
         canvas.paintImage(pos[0], pos[1], bitmap);
+    }
+}
+
+
+#*
+ * A group of shapes, which moves, hides and fades them together: the positions of its shapes are
+ * relative to the position of the group. A subclass of Group is a reusable component:
+ *
+ * ```
+ * class Button : Group {
+ *     public:
+ *     constructor(x, y, label) : super(x, y) {
+ *         add(Rectangle(0, 0, 200, 50, 0.2, 0.5, 0.2));
+ *         add(Text(100, 15, label, 1, 1, 1)).setAlignment(Text.ALIGNMENT_CENTER);
+ *     }
+ * }
+ * ```
+ *
+ * A group does not clip its shapes: a shape that sticks out of it is drawn whole.
+ *#
+class Group : Shape {
+
+    private:
+    var children = [];
+
+    public:
+    #* An empty group at (x, y). *#
+    constructor(x, y) : super(x, y) {}
+
+    #*
+     * Adds the shape to the group (it is drawn last) and returns it. The shape leaves the scene or
+     * the group it was in; its position is relative to the group from now on.
+     *#
+    function add(shape) {
+        var g = this;
+        while g != null do {
+            if g == shape then throw "easel.shapes.Group.add: a group can not contain itself";
+            g = g.getParent();
+        }
+        shape.internalDetach();
+        children.push(shape);
+        shape.internalSetParent(this);
+        return shape;
+    }
+
+    #* Removes the shape from the group (if it has it), so that it is no longer drawn. *#
+    function remove(shape) {
+        for var i in 0:children.size() do {
+            if children[i] == shape then {
+                children.remove(i);
+                shape.internalSetParent(null);
+                return;
+            }
+        }
+    }
+
+    #* Removes all shapes. *#
+    function clear() {
+        for var child in children do child.internalSetParent(null);
+        children = [];
+    }
+
+    #* The shapes of the group, in drawing order (a copy). *#
+    function getShapes() {
+        return Array(children);
+    }
+
+    #* The smallest rectangle around the bounds of its shapes, [x, y, width, height], or null if none has bounds. *#
+    function getBounds() {
+        var result = null;
+        for var child in children do {
+            var b = child.getBounds();
+            if b != null then {
+                if result == null then result = [b[0], b[1], b[0] + b[2], b[1] + b[3]];
+                else {
+                    if b[0] < result[0] then result[0] = b[0];
+                    if b[1] < result[1] then result[1] = b[1];
+                    if b[0] + b[2] > result[2] then result[2] = b[0] + b[2];
+                    if b[1] + b[3] > result[3] then result[3] = b[1] + b[3];
+                }
+            }
+        }
+        if result == null then return null;
+        return [pos[0] + result[0], pos[1] + result[1], result[2] - result[0], result[3] - result[1]];
+    }
+
+    #* The size [width, height] of the bounds ([0, 0] if there are none). *#
+    function getSize() {
+        var b = this.getBounds();
+        if b == null then return [0, 0];
+        return [b[2], b[3]];
+    }
+
+    #* Whether the point [x, y] (relative to the group's own group, if any) is in one of its shapes. *#
+    function containsLocal(point) {
+        var local = [point[0] - pos[0], point[1] - pos[1]];
+        for var child in children do if child.containsLocal(local) then return true;
+        return false;
+    }
+
+    #* Draws the shapes that are not hidden, moved by the position and faded by the opacity of the group. *#
+    function draw() {
+        canvas.shift(pos[0], pos[1]);
+        for var child in Array(children) do {
+            if not child.isHidden() then {
+                var o = child.getOpacity();
+                child.setOpacity(o * opacity);
+                child.draw();
+                child.setOpacity(o);
+            }
+        }
+        canvas.shift(-pos[0], -pos[1]);
+    }
+
+    #* Where the coordinates of its shapes start on the canvas (used by easel itself). *#
+    function internalChildOrigin() {
+        var o = internalOffset();
+        return [o[0] + pos[0], o[1] + pos[1]];
+    }
+
+    #* true (used by easel itself). *#
+    function internalIsGroup() {
+        return true;
     }
 }
 

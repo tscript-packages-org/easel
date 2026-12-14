@@ -85,8 +85,12 @@ class Scene {
 
     # ---------- shapes ----------
 
-    #* Adds the shape, so that it is drawn (shapes are added when they are created). *#
+    #*
+     * Adds the shape, so that it is drawn (shapes are added when they are created); a shape of a
+     * `Group` leaves it.
+     *#
     function add(shape) {
+        if shape.getParent() != null then shape.getParent().remove(shape);
         for var s in shapes do if s == shape then return;
         shapes.push(shape);
     }
@@ -154,6 +158,16 @@ class Scene {
 
     public:
     # ---------- used by easel itself ----------
+
+    #* Removes the shape from the list of shapes, but keeps the focus (used by easel itself, see `Group.add`). *#
+    function internalDetach(shape) {
+        for var i in 0:shapes.size() do {
+            if shapes[i] == shape then {
+                shapes.remove(i);
+                return;
+            }
+        }
+    }
 
     #* Gives the keys to the input (or to none: null; used by easel itself, see `TextInput.focus`). *#
     function internalSetFocused(input) {
