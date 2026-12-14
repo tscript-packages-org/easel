@@ -1,0 +1,45 @@
+#*
+ * easel.app: the functions that start and end scenes. Import them from `easel`.
+ *#
+
+from easel.runtime import Runtime;
+from easel.scene import Scene;
+from easel.eventloop import EventLoop;
+
+
+#*
+ * Runs the app: starts the scene class and returns when all scenes are closed.
+ * Called once, at the start of the program.
+ *#
+function run(sceneClass) {
+    Runtime.getInstance().run(instantiate(sceneClass, "easel.run"));
+}
+
+#*
+ * Starts a scene on top of the running one, which is paused (`onPause`) until the new one
+ * closes. The target is a subclass of `Scene` (created now) or an `EventLoop`; the scene reads
+ * the data with `getData()`. Returns at once: the new scene runs from the next frame on.
+ *#
+function push(target, data=null) {
+    Runtime.getInstance().push(instantiate(target, "easel.push"), data);
+}
+
+#* Closes all scenes, which ends the app; then calls the callback (if given). *#
+function quit(callback=null) {
+    if callback != null then {
+        if Type(callback) != Function then throw "easel.quit: the callback must be a Function, not " + callback;
+    }
+    Runtime.getInstance().quit(callback);
+}
+
+#* A new scene of the class, or the EventLoop itself; an error otherwise (used by easel itself). *#
+function instantiate(target, caller) {
+    if Type(target) == EventLoop then return target;
+    if Type(target) != Type then throw caller + ": the argument must be a subclass of Scene or an EventLoop, not " + target;
+    var t = Type.superclass(target);
+    while t != null do {
+        if t == Scene then return target();
+        t = Type.superclass(t);
+    }
+    throw caller + ": the class must be a subclass of Scene, not " + target;
+}

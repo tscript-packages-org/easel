@@ -1,0 +1,37 @@
+#*
+ * easel.store: the class Store, values that scenes share. Import it from `easel`.
+ *#
+
+
+#* Values that scenes share, by name: `Store.store("score", 3)`, `Store.load("score", 0)`. *#
+class Store {
+
+    private:
+    static var memory = {};
+
+    constructor() {}
+
+    public:
+    #* Stores the value under the key (a String). *#
+    static function store(key, value) {
+        if Type(key) != String then throw "easel.Store.store: the key must be a String, not " + key;
+        memory[key] = value;
+    }
+
+    #* The value stored under the key, or the default if there is none. *#
+    static function load(key, default_=null) {
+        if Type(key) != String then throw "easel.Store.load: the key must be a String, not " + key;
+        if not memory.has(key) then return default_;
+        return memory[key];
+    }
+
+    #* Whether a value is stored under the key. *#
+    static function has(key) {
+        return memory.has(key);
+    }
+
+    #* Removes the value stored under the key (if there is one). *#
+    static function remove(key) {
+        if memory.has(key) then memory.remove(key);
+    }
+}

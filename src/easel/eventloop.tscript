@@ -1,0 +1,101 @@
+#*
+ * easel.eventloop: the class EventLoop, a custom event loop. Import it from `easel`.
+ *#
+
+from easel.runtime import Runtime;
+
+
+#*
+ * A custom event loop: functions for the timer and for the events of the canvas, instead of a
+ * scene. Started with `push(loop)`, it runs until `close()` (or `quitEventMode()`); then the
+ * scene below continues.
+ *
+ * ```
+ * var loop = EventLoop();
+ * loop.addTimer(function(event) { canvas.clear(); canvas.text(100, 100, "press a key"); });
+ * loop.addKeyPressedListener(function[loop](event) { loop.close(); });
+ * push(loop);
+ * ```
+ *#
+class EventLoop {
+
+    private:
+    var table = {
+        "timer": [],
+        "canvas.keydown": [],
+        "canvas.keyup": [],
+        "canvas.mousedown": [],
+        "canvas.mouseup": [],
+        "canvas.mousemove": [],
+        "canvas.mouseout": [],
+        "canvas.resize": [],
+    };
+
+    function listen(event, listener) {
+        if Type(listener) != Function then throw "easel.EventLoop: a listener must be a Function, not " + listener;
+        table[event].push(listener);
+    }
+
+    public:
+    #* Calls the function on every frame (timer event). *#
+    function addTimer(listener) { listen("timer", listener); }
+
+    #* Calls the function when a key is pressed (canvas.keydown). *#
+    function addKeyPressedListener(listener) { listen("canvas.keydown", listener); }
+
+    #* Calls the function when a key is released (canvas.keyup). *#
+    function addKeyReleasedListener(listener) { listen("canvas.keyup", listener); }
+
+    #* Calls the function when a mouse button is pressed (canvas.mousedown). *#
+    function addMousePressedListener(listener) { listen("canvas.mousedown", listener); }
+
+    #* Calls the function when a mouse button is released (canvas.mouseup). *#
+    function addMouseReleasedListener(listener) { listen("canvas.mouseup", listener); }
+
+    #* Calls the function when the mouse moves (canvas.mousemove). *#
+    function addMouseMoveListener(listener) { listen("canvas.mousemove", listener); }
+
+    #* Calls the function when the mouse leaves the canvas (canvas.mouseout). *#
+    function addMouseOutListener(listener) { listen("canvas.mouseout", listener); }
+
+    #* Calls the function when the canvas is resized (canvas.resize). *#
+    function addResizeListener(listener) { listen("canvas.resize", listener); }
+
+    #* The listeners by event name. *#
+    function getListeners() {
+        return table;
+    }
+
+    #* Ends the loop: the scene below continues. *#
+    function close() {
+        Runtime.getInstance().endFrames();
+    }
+
+    #* Whether shapes are added to it while it runs: false (used by easel itself). *#
+    function internalDrawsShapes() {
+        return false;
+    }
+
+    #* Whether it is done once its loop ended: true (used by easel itself). *#
+    function internalIsClosing() {
+        return true;
+    }
+
+    #* Does nothing (used by easel itself). *#
+    function internalPause() {}
+
+    #* Does nothing: an event loop has no data (used by easel itself). *#
+    function internalSetData(data) {}
+
+    #* Does nothing (used by easel itself). *#
+    function internalClose() {}
+
+    #* Runs the event loop until it is closed (used by easel itself). *#
+    function internalRun() {
+        for var event in table.keys() do {
+            var listeners = table[event];
+            setEventHandler(event, function[listeners](e) { for var listener in listeners do listener(e); });
+        }
+        Runtime.getInstance().runFrames();
+    }
+}

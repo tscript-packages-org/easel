@@ -1,0 +1,106 @@
+#*
+ * easel.runtime: the stack of scenes and the loop that runs them. Used by easel itself: apps use
+ * `run`, `push`, `quit` and `Scene.close` from the module `easel`.
+ *
+ * The stack holds scenes and event loops. Both have the functions that the runtime calls:
+ * `internalRun`, `internalPause`, `internalSetData`, `internalIsClosing`, `internalClose` and
+ * `internalDrawsShapes`. (The runtime does not import them: Tscript modules must not import
+ * each other in a circle.)
+ *#
+
+from easel.input import Keyboard, Mouse;
+
+
+#* The stack of scenes and the loop that runs them, one per program (used by easel itself). *#
+class Runtime {
+
+    private:
+    static var instance = null;
+
+    var stack = [];            # the scenes and event loops; the running one on top
+    var running = null;        # the scene whose frames run now
+    var inEventMode = false;
+    var quitting = false;
+    var quitCallback = null;
+
+    constructor() {}
+
+    public:
+    #* The one runtime. *#
+    static function getInstance() {
+        if instance == null then instance = Runtime();
+        return instance;
+    }
+
+    #* Whether an app is running. *#
+    function isRunning() {
+        return stack.size() != 0;
+    }
+
+    #* The scene whose frames run now (new shapes are added to it), or null. *#
+    function current() {
+        return running;
+    }
+
+    #* Whether the scene (or event loop) is the top of the stack. *#
+    function isTop(scene) {
+        if stack.size() == 0 then return false;   # (and, or do not short-circuit)
+        return stack[stack.size() - 1] == scene;
+    }
+
+    #* Runs the app from its first scene until all scenes are closed; returns then. *#
+    function run(scene) {
+        if isRunning() then throw "easel.run: the app is running already (run it once, at the start)";
+        stack.push(scene);
+        while stack.size() != 0 do {
+            var top = stack[stack.size() - 1];
+            if top.internalDrawsShapes() then running = top;
+            top.internalRun();
+            running = null;
+            if not quitting and top.internalIsClosing() and isTop(top) then {
+                stack.pop();
+                top.internalClose();
+            }
+            # else: it pushed another scene, which is on top now
+            Keyboard.flush();   # a key or click belongs to the scene that saw it
+            Mouse.flush();
+            if quitting then {
+                while stack.size() != 0 do stack.pop().internalClose();
+            }
+        }
+        if quitting then {
+            var callback = quitCallback;
+            quitting = false;
+            quitCallback = null;
+            if callback != null then callback();
+        }
+    }
+
+    #* Starts the scene (or event loop) on top of the running one, which is paused: its frame ends. *#
+    function push(scene, data) {
+        if not isRunning() then throw "easel.push: no app is running: start it with run";
+        stack[stack.size() - 1].internalPause();
+        scene.internalSetData(data);
+        stack.push(scene);
+        endFrames();
+    }
+
+    #* Closes all scenes; then calls the callback (if not null). *#
+    function quit(callback) {
+        quitting = true;
+        quitCallback = callback;
+        endFrames();
+    }
+
+    #* Runs the event loop until `endFrames`. *#
+    function runFrames() {
+        inEventMode = true;
+        enterEventMode();
+        inEventMode = false;
+    }
+
+    #* Ends the event loop of `runFrames`, if it runs. *#
+    function endFrames() {
+        if inEventMode then quitEventMode();
+    }
+}

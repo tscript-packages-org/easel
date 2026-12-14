@@ -13,7 +13,7 @@
  * Colors are red, green and blue (and alpha) from 0 to 1, as for `canvas`.
  *#
 
-from easel import Runtime;
+from easel.runtime import Runtime;
 from easel.input import Keyboard, Mouse;
 
 
